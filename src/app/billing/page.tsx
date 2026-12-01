@@ -204,6 +204,7 @@ interface ManualLineDraft {
   photoUrl?: string | null;
   touchPercent?: string;
   grossWeight?: string;
+  settingGhotWeight?: string;
   stoneWeight?: string;
   adWeight?: string;
   netWeight?: string;
@@ -635,10 +636,13 @@ function BillingWorkspaceInner() {
           const outWt = Number(ml.repairOutWeight || 0);
           const diff = outWt - inWt;
           const touch = Number(ml.touchPercent || 100);
+          const ghot = Math.max(0, Number(ml.settingGhotWeight || 0));
+          const ghotFine = touch > 0 ? (ghot * touch) / 100 : ghot;
           const metalFine = touch > 0 ? (diff * touch) / 100 : diff;
           const mkFine = Math.max(0, Number(ml.repairMakingFine || 0));
           fineTotal +=
             metalFine +
+            ghotFine +
             mkFine +
             Number(ml.extraFineCharge || 0) -
             Number(ml.fineDiscount || 0);
@@ -885,7 +889,33 @@ function BillingWorkspaceInner() {
                 adjustmentReason: combinedReason,
               };
             })
-          : [...manualLines];
+          : manualLines.map((ml) => {
+              const ghot = Math.max(0, Number(ml.settingGhotWeight || 0));
+              const cleanedReason = (ml.adjustmentReason || "")
+                .replace(/\|?\s*Setting Ghot:\s*\+?[0-9.]+\s*g/gi, "")
+                .trim();
+              const combinedReason =
+                ghot > 0
+                  ? cleanedReason
+                    ? `${cleanedReason} | Setting Ghot: +${ghot.toFixed(3)}g`
+                    : `Setting Ghot: +${ghot.toFixed(3)}g`
+                  : cleanedReason;
+              if (ml.isRepairing && ghot > 0) {
+                const tPct = Number(ml.touchPercent || 100);
+                const ghotFine = tPct > 0 ? (ghot * tPct) / 100 : ghot;
+                return {
+                  ...ml,
+                  extraFineCharge: (
+                    Number(ml.extraFineCharge || 0) + ghotFine
+                  ).toFixed(4),
+                  adjustmentReason: combinedReason,
+                };
+              }
+              return {
+                ...ml,
+                adjustmentReason: combinedReason,
+              };
+            });
 
       if (billType === "ORDER_DELIVERY" && Number(additionalRupees || 0) > 0) {
         baseLines.push({
@@ -2039,12 +2069,14 @@ function BillingWorkspaceInner() {
                         const outW = Number(ml.repairOutWeight || 0);
                         const diffW = outW - inW;
                         const tPct = Number(ml.touchPercent || 100);
+                        const ghotW = Math.max(0, Number(ml.settingGhotWeight || 0));
+                        const ghotFine = tPct > 0 ? (ghotW * tPct) / 100 : ghotW;
                         const metalFine = tPct > 0 ? (diffW * tPct) / 100 : diffW;
                         const mkFine = Math.max(0, Number(ml.repairMakingFine || 0));
-                        const netRepairFine = metalFine + mkFine;
+                        const netRepairFine = metalFine + ghotFine + mkFine;
                         return (
                           <div className="bg-amber-50/50 p-2.5 rounded-xs border border-amber-200 space-y-2">
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                               <div>
                                 <label className="block text-[10px] font-semibold text-slate-700">
                                   Touch % (100 = Direct Fine)
@@ -2095,6 +2127,25 @@ function BillingWorkspaceInner() {
                                     setManualLines(copy);
                                   }}
                                   className="w-full px-1.5 py-1 border border-slate-300 rounded-xs font-mono bg-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-indigo-800">
+                                  + Setting Ghot (g)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.001"
+                                  min="0"
+                                  placeholder="0.000"
+                                  value={ml.settingGhotWeight || ""}
+                                  onChange={(e) => {
+                                    const copy = [...manualLines];
+                                    const raw = e.target.value;
+                                    copy[idx].settingGhotWeight = Number(raw) < 0 ? "0" : raw;
+                                    setManualLines(copy);
+                                  }}
+                                  className="w-full px-1.5 py-1 border border-indigo-300 rounded-xs font-mono bg-indigo-50/30"
                                 />
                               </div>
                               <div>
@@ -2178,7 +2229,7 @@ function BillingWorkspaceInner() {
                       })()
                     ) : (
                     (hasWeights || billType === "MANUAL_COMMERCIAL") && (
-                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 bg-slate-50 p-2 rounded-xs border border-slate-200">
+                      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 bg-slate-50 p-2 rounded-xs border border-slate-200">
                         <div>
                           <label className="block text-[10px] font-semibold text-slate-600">Touch %</label>
                           <input
@@ -2204,12 +2255,35 @@ function BillingWorkspaceInner() {
                               const copy = [...manualLines];
                               copy[idx].grossWeight = e.target.value;
                               const g = Number(e.target.value || 0);
+                              const ghot = Math.max(0, Number(copy[idx].settingGhotWeight || 0));
                               const s = Number(copy[idx].stoneWeight || 0);
                               const a = Number(copy[idx].adWeight || 0);
-                              copy[idx].netWeight = Math.max(0, g - s - a).toFixed(3);
+                              copy[idx].netWeight = Math.max(0, g + ghot - s - a).toFixed(3);
                               setManualLines(copy);
                             }}
                             className="w-full px-1.5 py-1 border border-slate-300 rounded-xs font-mono bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-indigo-800">+ Setting Ghot (g)</label>
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            placeholder="0"
+                            value={ml.settingGhotWeight || ""}
+                            onChange={(e) => {
+                              const copy = [...manualLines];
+                              const raw = e.target.value;
+                              const ghot = Math.max(0, Number(raw || 0));
+                              copy[idx].settingGhotWeight = Number(raw) < 0 ? "0" : raw;
+                              const g = Number(copy[idx].grossWeight || 0);
+                              const s = Number(copy[idx].stoneWeight || 0);
+                              const a = Number(copy[idx].adWeight || 0);
+                              copy[idx].netWeight = Math.max(0, g + ghot - s - a).toFixed(3);
+                              setManualLines(copy);
+                            }}
+                            className="w-full px-1.5 py-1 border border-indigo-300 rounded-xs font-mono bg-indigo-50/30"
                           />
                         </div>
                         <div>
@@ -2222,9 +2296,10 @@ function BillingWorkspaceInner() {
                               const copy = [...manualLines];
                               copy[idx].stoneWeight = e.target.value;
                               const g = Number(copy[idx].grossWeight || 0);
+                              const ghot = Math.max(0, Number(copy[idx].settingGhotWeight || 0));
                               const s = Number(e.target.value || 0);
                               const a = Number(copy[idx].adWeight || 0);
-                              copy[idx].netWeight = Math.max(0, g - s - a).toFixed(3);
+                              copy[idx].netWeight = Math.max(0, g + ghot - s - a).toFixed(3);
                               setManualLines(copy);
                             }}
                             className="w-full px-1.5 py-1 border border-slate-300 rounded-xs font-mono bg-white"
@@ -2240,9 +2315,10 @@ function BillingWorkspaceInner() {
                               const copy = [...manualLines];
                               copy[idx].adWeight = e.target.value;
                               const g = Number(copy[idx].grossWeight || 0);
+                              const ghot = Math.max(0, Number(copy[idx].settingGhotWeight || 0));
                               const s = Number(copy[idx].stoneWeight || 0);
                               const a = Number(e.target.value || 0);
-                              copy[idx].netWeight = Math.max(0, g - s - a).toFixed(3);
+                              copy[idx].netWeight = Math.max(0, g + ghot - s - a).toFixed(3);
                               setManualLines(copy);
                             }}
                             className="w-full px-1.5 py-1 border border-slate-300 rounded-xs font-mono bg-white"
