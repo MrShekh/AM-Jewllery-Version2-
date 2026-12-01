@@ -42,6 +42,21 @@ export function installMutationCacheInvalidator(): void {
           ? input.pathname
           : input.url;
       if (
+        res.status === 401 &&
+        url.includes("/api/") &&
+        !url.includes("/api/auth/login") &&
+        !url.includes("/api/customer-app/signup") &&
+        !window.location.pathname.startsWith("/login") &&
+        !window.location.pathname.startsWith("/invite/")
+      ) {
+        clearAllClientCache();
+        const nextPath = `${window.location.pathname}${window.location.search}`;
+        window.location.replace(
+          `/login?redirect=${encodeURIComponent(nextPath || "/")}`
+        );
+        return res;
+      }
+      if (
         res.ok &&
         url.includes("/api/") &&
         method !== "GET" &&
@@ -105,20 +120,30 @@ export async function fetchActorCached(force = false): Promise<CachedActor | nul
     return actorFetchPromise;
   }
   actorFetchPromise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
     try {
-      const res = await fetch("/api/auth/me");
+      const res = await fetch("/api/auth/me", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (!res.ok) {
         setCachedActor(null);
         return null;
       }
-      const data = await res.json();
+      const text = await res.text();
+      const data = text ? JSON.parse(text) : null;
       if (data?.actor) {
         setCachedActor(data.actor);
         return data.actor as CachedActor;
       }
       setCachedActor(null);
       return null;
+    } catch {
+      setCachedActor(null);
+      return null;
     } finally {
+      clearTimeout(timer);
       actorFetchPromise = null;
     }
   })();
@@ -177,12 +202,35 @@ export async function fetchCachedJson<T>(
   }
 
   const promise = (async () => {
-    const res = await fetch(url);
-    const data = await res.json();
-    if (res.ok) {
-      memoryCache.set(url, { data, timestamp: Date.now() });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      const text = await res.text();
+      let data: unknown = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = {
+          error: res.ok
+            ? "Invalid JSON response from server"
+            : `Server error (${res.status}). Please refresh.`,
+        };
+      }
+      if (res.ok) {
+        memoryCache.set(url, { data, timestamp: Date.now() });
+      }
+      return data as T;
+    } catch (err) {
+      return {
+        error:
+          err instanceof Error && err.name === "AbortError"
+            ? "Request timed out. Please refresh."
+            : "Network error. Please refresh.",
+      } as T;
+    } finally {
+      clearTimeout(timer);
     }
-    return data as T;
   })();
 
   inflightRequests.set(url, promise);
