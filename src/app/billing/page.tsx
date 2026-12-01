@@ -915,7 +915,7 @@ function BillingWorkspaceInner() {
           applyFineAdvance: applyFineAdvance && draftTotals.advUsed > 0,
           customAdvanceFineAmount:
             applyFineAdvance && draftTotals.advUsed > 0
-              ? draftTotals.advUsed.toFixed(3)
+              ? Math.min(draftTotals.availAdv, draftTotals.advUsed).toFixed(6)
               : "0",
           applyInrAdvance,
           lines: baseLines,

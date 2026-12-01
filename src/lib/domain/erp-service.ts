@@ -8961,18 +8961,24 @@ export class ErpDomainService {
       if (input.applyFineAdvance && built.totalFineGold.gt(ZERO)) {
         let remainingFine = built.totalFineGold;
         if (input.customAdvanceFineAmount !== undefined) {
-          const cap = roundInternal(input.customAdvanceFineAmount);
+          let cap = roundInternal(input.customAdvanceFineAmount);
           if (cap.lt(ZERO)) {
             throw new ValidationError("Advance fine amount cannot be negative");
           }
+          const roundingTolerance = new Decimal("0.001");
           if (cap.gt(histBal.fineAdvance)) {
-            throw new ConflictError(
-              `Requested advance (${cap.toFixed(
-                4
-              )}g) exceeds available customer advance (${histBal.fineAdvance.toFixed(
-                4
-              )}g)`
-            );
+            if (cap.sub(histBal.fineAdvance).lte(roundingTolerance)) {
+              // Clamp 3-decimal UI rounding (e.g. 0.890 vs 0.88996) to exact available advance
+              cap = histBal.fineAdvance;
+            } else {
+              throw new ConflictError(
+                `Requested advance (${cap.toFixed(
+                  3
+                )}g) exceeds available customer advance (${histBal.fineAdvance.toFixed(
+                  3
+                )}g)`
+              );
+            }
           }
           if (cap.lt(remainingFine)) {
             remainingFine = cap;
