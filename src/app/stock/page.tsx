@@ -473,6 +473,34 @@ export default function StockPage() {
     }
   }
 
+  async function handleDeletePurity(purityId: string, label: string) {
+    if (
+      !window.confirm(
+        `Delete karat "${label}"? If unused, it will be permanently deleted; if used in past orders, it will be hidden.`
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setMessage(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch(
+        `/api/purities?id=${encodeURIComponent(purityId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setError(data.error || "Failed to delete karat");
+      } else {
+        setMessage(data.message || `Removed ${label}`);
+        await loadData();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleReverseSale(saleId: string, saleNumber: string) {
     const reason = window.prompt(
       `Delete / reverse gold sale ${saleNumber}? Gold will be restored to stock. Enter reason:`
@@ -1342,6 +1370,39 @@ export default function StockPage() {
                 Save Karat
               </button>
             </div>
+
+            {karatPurities.length > 0 && (
+              <div className="pt-4 border-t border-gray-200 space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wide text-gray-600">
+                  Existing Karats (Delete Extra / Wrong Karat)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {karatPurities.map((p) => (
+                    <div
+                      key={p.purityId}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-md text-xs"
+                    >
+                      <span className="font-semibold text-gray-800">
+                        {p.displayLabel}
+                      </span>
+                      <span className="font-mono text-gray-500">
+                        ({p.code} • {p.touchPercent}%)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() =>
+                          void handleDeletePurity(p.purityId, p.displayLabel)
+                        }
+                        className="px-2 py-0.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </form>
         )}
 
