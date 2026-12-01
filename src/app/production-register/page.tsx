@@ -352,6 +352,9 @@ function ProductionRegisterContent() {
   // Additional Gold Issue (FILING only) state
   const [showAddFilingGoldForm, setShowAddFilingGoldForm] =
     useState<boolean>(false);
+  const [showFixMenu, setShowFixMenu] = useState<boolean>(false);
+  const [showClosedRepairBox, setShowClosedRepairBox] = useState<boolean>(false);
+  const [showClosedAddGoldBox, setShowClosedAddGoldBox] = useState<boolean>(false);
   const [filingEditMode, setFilingEditMode] = useState<
     "ADD" | "RETURN" | "CORRECT"
   >("ADD");
@@ -2787,31 +2790,8 @@ function ProductionRegisterContent() {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 {/* Left: Stacked Process Cards */}
                 <div className="lg:col-span-5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-bold text-slate-700 uppercase">
-                      Selected Order Processes (Click to Inspect/Enter)
-                    </div>
-                    {actor.role === "OWNER_ADMIN" &&
-                      selectedOrderRow.order.status !== "COMPLETED" &&
-                      selectedOrderRow.order.status !== "DELIVERED" &&
-                      selectedOrderRow.order.status !== "CANCELLED" &&
-                      selectedOrderRow.processes.some(
-                        (p) =>
-                          p.status === "CLOSED" ||
-                          p.status === "PARTIAL_RETURN" ||
-                          Number(p.returnedMetalWeight || 0) > 0 ||
-                          p.status === "IN_PROGRESS"
-                      ) && (
-                        <button
-                          type="button"
-                          disabled={submittingAction}
-                          onClick={() => void handleUndoLastStep()}
-                          title="Undo the last completed step or repair transfer on this bag"
-                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-xs text-[11px] font-bold cursor-pointer disabled:opacity-50 shrink-0"
-                        >
-                          {submittingAction ? "Undoing..." : "↩ Undo Last Step"}
-                        </button>
-                      )}
+                  <div className="text-xs font-bold text-slate-700 uppercase">
+                    Selected Order Processes (Click to Inspect/Enter)
                   </div>
                   {selectedOrderRow.processes.map((proc, idx) => {
                     const isCurrent = proc.processType === activeProcessType;
@@ -2963,7 +2943,7 @@ function ProductionRegisterContent() {
                       className="space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-xs font-bold text-slate-900 uppercase">
                             {PROCESS_DISPLAY_LABELS[activeProcessObj.processType]}
                           </h3>
@@ -2990,30 +2970,80 @@ function ProductionRegisterContent() {
                             >
                               Receive Work (OUT)
                             </button>
+                          </div>
+
+                          <div className="relative">
                             <button
                               type="button"
-                              onClick={() => setShowStageAddGoldBox((v) => !v)}
-                              className="px-2.5 py-0.5 font-semibold cursor-pointer bg-amber-50 text-amber-900 hover:bg-amber-100 border-l border-slate-300"
+                              onClick={() => setShowFixMenu((v) => !v)}
+                              className="px-2.5 py-0.5 text-[11px] font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xs cursor-pointer"
                             >
-                              + New Piece / Gold
+                              Fix / More Actions ▾
                             </button>
-                            {activeProcessObj.processType === "FILING" &&
-                              Number(activeProcessObj.issuedMetalWeight || 0) > 0 && (
+                            {showFixMenu && (
+                              <div className="absolute left-0 top-7 z-20 w-52 bg-white border border-slate-300 rounded-xs shadow-md py-1 text-xs">
+                                {actor.role === "OWNER_ADMIN" &&
+                                  selectedOrderRow.order.status !== "COMPLETED" &&
+                                  selectedOrderRow.order.status !== "DELIVERED" &&
+                                  selectedOrderRow.order.status !== "CANCELLED" &&
+                                  selectedOrderRow.processes.some(
+                                    (p) =>
+                                      p.status === "CLOSED" ||
+                                      p.status === "PARTIAL_RETURN" ||
+                                      Number(p.returnedMetalWeight || 0) > 0 ||
+                                      p.status === "IN_PROGRESS"
+                                  ) && (
+                                    <button
+                                      type="button"
+                                      disabled={submittingAction}
+                                      onClick={() => {
+                                        setShowFixMenu(false);
+                                        void handleUndoLastStep();
+                                      }}
+                                      className="w-full px-3 py-1.5 text-left hover:bg-rose-50 text-rose-800 font-semibold cursor-pointer"
+                                    >
+                                      ↩ Undo Last Step
+                                    </button>
+                                  )}
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setFilingEditMode("CORRECT");
-                                    setShowAddFilingGoldForm((v) => !v);
+                                    setShowFixMenu(false);
+                                    setShowStageAddGoldBox((v) => !v);
                                   }}
-                                  className={`px-2.5 py-0.5 font-semibold cursor-pointer border-l border-slate-300 ${
-                                    showAddFilingGoldForm && filingEditMode === "CORRECT"
-                                      ? "bg-blue-700 text-white"
-                                      : "bg-blue-50 text-blue-900 hover:bg-blue-100"
-                                  }`}
+                                  className="w-full px-3 py-1.5 text-left hover:bg-amber-50 text-amber-900 font-medium cursor-pointer"
                                 >
-                                  Correct Filing IN
+                                  ➕ Add Extra Gold / New Piece
                                 </button>
-                              )}
+                                {activeProcessObj.processType === "FILING" &&
+                                  Number(activeProcessObj.issuedMetalWeight || 0) > 0 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setShowFixMenu(false);
+                                          setFilingEditMode("RETURN");
+                                          setShowAddFilingGoldForm(true);
+                                        }}
+                                        className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-800 font-medium cursor-pointer"
+                                      >
+                                        ↩ Return Unused Gold
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setShowFixMenu(false);
+                                          setFilingEditMode("CORRECT");
+                                          setShowAddFilingGoldForm(true);
+                                        }}
+                                        className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-blue-900 font-medium cursor-pointer"
+                                      >
+                                        ✎ Correct Filing IN
+                                      </button>
+                                    </>
+                                  )}
+                              </div>
+                            )}
                           </div>
                         </div>
                         <span className="text-[11px] font-mono text-slate-600">
@@ -4054,13 +4084,72 @@ function ProductionRegisterContent() {
                         selectedOrderRow.order.status !== "COMPLETED" &&
                         selectedOrderRow.order.status !== "DELIVERED" &&
                         selectedOrderRow.order.status !== "CANCELLED" && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+                          <div className="pt-2 border-t border-slate-200 space-y-3">
+                            <div className="relative inline-block">
+                              <button
+                                type="button"
+                                onClick={() => setShowFixMenu((v) => !v)}
+                                className="px-3 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xs cursor-pointer"
+                              >
+                                Fix / More Actions ▾
+                              </button>
+                              {showFixMenu && (
+                                <div className="absolute left-0 top-9 z-20 w-56 bg-white border border-slate-300 rounded-xs shadow-md py-1 text-xs">
+                                  {actor.role === "OWNER_ADMIN" && (
+                                    <button
+                                      type="button"
+                                      disabled={submittingAction}
+                                      onClick={() => {
+                                        setShowFixMenu(false);
+                                        void handleUndoLastStep();
+                                      }}
+                                      className="w-full px-3 py-1.5 text-left hover:bg-rose-50 text-rose-800 font-semibold cursor-pointer"
+                                    >
+                                      ↩ Undo Last Step
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowFixMenu(false);
+                                      setShowClosedRepairBox((v) => !v);
+                                      setShowClosedAddGoldBox(false);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-blue-900 font-medium cursor-pointer"
+                                  >
+                                    🔧 Send Existing Piece for Repair
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowFixMenu(false);
+                                      setShowClosedAddGoldBox((v) => !v);
+                                      setShowClosedRepairBox(false);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left hover:bg-amber-50 text-amber-900 font-medium cursor-pointer"
+                                  >
+                                    ➕ Add Extra Gold / New Piece
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {showClosedRepairBox && (
                             <form
                               onSubmit={handleReopenForRepair}
-                              className="p-3 bg-white border border-blue-200 rounded-xs space-y-2"
+                              className="p-3 bg-white border border-blue-200 rounded-xs space-y-2 max-w-md"
                             >
-                              <div className="font-bold text-blue-900">
-                                🔧 Send Existing Piece for Repair
+                              <div className="flex items-center justify-between">
+                                <div className="font-bold text-blue-900">
+                                  🔧 Send Existing Piece for Repair
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowClosedRepairBox(false)}
+                                  className="text-[11px] text-slate-500 hover:underline cursor-pointer"
+                                >
+                                  Close
+                                </button>
                               </div>
                               <p className="text-[11px] text-slate-500">
                                 Reopens {PROCESS_DISPLAY_LABELS[activeProcessObj.processType]} without deducting Admin Stock (e.g. 1 ring 3.455 g sent back for repair).
@@ -4096,13 +4185,24 @@ function ProductionRegisterContent() {
                                 Send for Repair (0 Stock Deducted)
                               </button>
                             </form>
+                            )}
 
+                            {showClosedAddGoldBox && (
                             <form
                               onSubmit={handleAddStageGold}
-                              className="p-3 bg-white border border-amber-200 rounded-xs space-y-2"
+                              className="p-3 bg-white border border-amber-200 rounded-xs space-y-2 max-w-md"
                             >
-                              <div className="font-bold text-amber-900">
-                                ➕ Add New Piece / Admin Gold
+                              <div className="flex items-center justify-between">
+                                <div className="font-bold text-amber-900">
+                                  ➕ Add New Piece / Admin Gold
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowClosedAddGoldBox(false)}
+                                  className="text-[11px] text-slate-500 hover:underline cursor-pointer"
+                                >
+                                  Close
+                                </button>
                               </div>
                               <p className="text-[11px] text-slate-500">
                                 Adds a separate new piece or extra gold (e.g. 0.781 g) from Admin Stock and reopens {PROCESS_DISPLAY_LABELS[activeProcessObj.processType]}.
@@ -4138,6 +4238,7 @@ function ProductionRegisterContent() {
                                 Deduct Admin Stock & Reopen
                               </button>
                             </form>
+                            )}
                           </div>
                         )}
                     </div>
