@@ -878,7 +878,7 @@ function BillingWorkspaceInner() {
                 ...draft,
                 billingBasis: "MANUAL" as const,
                 manualChargeableWeight: finalBillingWt.toFixed(3),
-                customGrossWeight: (baseWt + settingGhot).toFixed(3),
+                customGrossWeight: baseWt.toFixed(3),
                 customStoneWeight: customStone.toFixed(3),
                 customAdWeight: customAd.toFixed(3),
                 customNetWeight: finalBillingWt.toFixed(3),
@@ -2970,6 +2970,9 @@ function BillingWorkspaceInner() {
                               GROSS WEIGHT
                             </th>
                             <th className="border border-slate-200 px-2 py-2.5 text-right font-bold">
+                              SETTING GHOT
+                            </th>
+                            <th className="border border-slate-200 px-2 py-2.5 text-right font-bold">
                               STONE WEIGHT
                             </th>
                             <th className="border border-slate-200 px-2 py-2.5 text-right font-bold">
@@ -3033,12 +3036,10 @@ function BillingWorkspaceInner() {
                                   #{ord.bagNumber} - {ord.orderName} ({Number(ord.touchPercent).toFixed(2).replace(/\.?0+$/, "")}%)
                                 </td>
                                 <td className="border border-slate-200 px-2 py-2.5 text-right font-mono">
-                                  <div>{formatWeight3(baseWt + settingGhot)}</div>
-                                  {settingGhot > 0 && (
-                                    <div className="text-[10px] text-indigo-700">
-                                      (incl. +{formatWeight3(settingGhot)} ghot)
-                                    </div>
-                                  )}
+                                  {formatWeight3(baseWt)}
+                                </td>
+                                <td className="border border-slate-200 px-2 py-2.5 text-right font-mono">
+                                  {settingGhot > 0 ? `+${formatWeight3(settingGhot)}` : "0.000"}
                                 </td>
                                 <td className="border border-slate-200 px-2 py-2.5 text-right font-mono">
                                   {formatWeight3(customStone)}
@@ -3072,6 +3073,7 @@ function BillingWorkspaceInner() {
                               <td className="border border-slate-200 px-3 py-2.5 font-medium text-slate-900">
                                 {additionalRupeesNote.trim() || "Additional Charges"}
                               </td>
+                              <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
                               <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
                               <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
                               <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>

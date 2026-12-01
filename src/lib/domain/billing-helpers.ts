@@ -15,6 +15,7 @@ export interface BillColumnConfig {
   netWeight: boolean;
   stoneWeight: boolean;
   adWeight: boolean;
+  settingGhot?: boolean;
   wastage: boolean;
   grossWeight: boolean;
   fineTotal: boolean;
@@ -28,6 +29,7 @@ export const DEFAULT_VISIBLE_COLUMNS: BillColumnConfig = {
   netWeight: true,
   stoneWeight: true,
   adWeight: true,
+  settingGhot: true,
   wastage: true,
   grossWeight: true,
   fineTotal: true,
@@ -39,6 +41,7 @@ export const DEFAULT_COLUMN_LABELS: Record<keyof BillColumnConfig, string> = {
   photo: "Photo",
   orderDetail: "Order Detail",
   grossWeight: "Gross Weight",
+  settingGhot: "Setting Ghot",
   stoneWeight: "Stone Weight",
   adWeight: "AD Weight",
   netWeight: "Net Weight",
@@ -326,12 +329,31 @@ export function renderBillSnapshotHtml(params: {
           }</td>`
         );
       }
+      const rawReason = line.adjustmentReason || "";
+      const ghotMatch = rawReason.match(/Setting Ghot:\s*\+?([0-9.]+)\s*g/i);
+      const ghotVal = ghotMatch ? Math.max(0, Number(ghotMatch[1])) : 0;
+      const displayReason = rawReason
+        .replace(/\|?\s*Setting Ghot:\s*\+?[0-9.]+\s*g/gi, "")
+        .trim();
+
+      let displayGrossNum = Number(line.grossWeight);
+      if (ghotVal > 0) {
+        const sumWithGhot =
+          displayGrossNum + ghotVal + Number(line.stoneWeight) + Number(line.adKlWeight);
+        const sumWithoutGhot =
+          displayGrossNum + Number(line.stoneWeight) + Number(line.adKlWeight);
+        if (Math.abs(sumWithGhot - Number(line.netWeight)) >= 0.002 &&
+            Math.abs(sumWithoutGhot - Number(line.netWeight)) < 0.002) {
+          displayGrossNum = Math.max(0, displayGrossNum - ghotVal);
+        }
+      }
+
       if (cols.orderDetail) {
         cells.push(
           `<td style="border:1px solid #e2e8f0;padding:8px 8px;font-weight:600;color:#0f172a;">${detailLabel}${
-            line.adjustmentReason
+            displayReason
               ? `<div style="font-size:10px;color:#475569;font-weight:400;">Note: ${escapeHtml(
-                  line.adjustmentReason
+                  displayReason
                 )}</div>`
               : ""
           }</td>`
@@ -339,9 +361,16 @@ export function renderBillSnapshotHtml(params: {
       }
       if (cols.grossWeight) {
         cells.push(
-          `<td style="border:1px solid #e2e8f0;padding:8px 6px;text-align:right;font-family:monospace;">${line.grossWeight.toFixed(
+          `<td style="border:1px solid #e2e8f0;padding:8px 6px;text-align:right;font-family:monospace;">${displayGrossNum.toFixed(
             3
           )}</td>`
+        );
+      }
+      if (cols.settingGhot !== false) {
+        cells.push(
+          `<td style="border:1px solid #e2e8f0;padding:8px 6px;text-align:right;font-family:monospace;">${
+            ghotVal > 0 ? `+${ghotVal.toFixed(3)}` : "0.000"
+          }</td>`
         );
       }
       if (cols.stoneWeight) {
@@ -396,6 +425,7 @@ export function renderBillSnapshotHtml(params: {
   if (cols.photo) headerCells.push(`<th style="${thStyle("photo", "center")}">${escapeHtml(lbl.photo)}</th>`);
   if (cols.orderDetail) headerCells.push(`<th style="${thStyle("orderDetail", "left")}">${escapeHtml(lbl.orderDetail)}</th>`);
   if (cols.grossWeight) headerCells.push(`<th style="${thStyle("grossWeight", "right")}">${escapeHtml(lbl.grossWeight)}</th>`);
+  if (cols.settingGhot !== false) headerCells.push(`<th style="${thStyle("settingGhot", "right")}">${escapeHtml(lbl.settingGhot || "Setting Ghot")}</th>`);
   if (cols.stoneWeight) headerCells.push(`<th style="${thStyle("stoneWeight", "right")}">${escapeHtml(lbl.stoneWeight)}</th>`);
   if (cols.adWeight) headerCells.push(`<th style="${thStyle("adWeight", "right")}">${escapeHtml(lbl.adWeight)}</th>`);
   if (cols.netWeight) headerCells.push(`<th style="${thStyle("netWeight", "right")}">${escapeHtml(lbl.netWeight)}</th>`);
