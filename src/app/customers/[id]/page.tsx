@@ -19,6 +19,18 @@ import { buildWhatsAppSendUrl } from "@/lib/whatsapp-link";
 
 type OrderTab = "ALL" | "ONGOING" | "COMPLETED" | "DELIVERED" | "CANCELLED";
 
+function formatTimeIST(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
 interface FineConvention {
   mode: "UNCONFIGURED" | "FINE_EQUIVALENT" | "PHYSICAL_AT_CONFIGURED_TOUCH";
   configuredTouch: string | null;
@@ -52,6 +64,7 @@ interface BillRow {
   id: string;
   billNumber: string;
   date: string;
+  createdAt?: string;
   originalFineCharge: string;
   settledFine: string;
   remainingFine: string;
@@ -138,6 +151,7 @@ interface ProfileWorkspace {
       id: string;
       receiptNumber: string;
       businessDate: string;
+      createdAt?: string;
       totalGrossWeight: string;
       totalFineWeight: string;
       unallocatedFineWeight: string;
@@ -153,6 +167,7 @@ interface ProfileWorkspace {
       id: string;
       receiptNumber: string;
       businessDate: string;
+      createdAt?: string;
       amountRupees: string;
       unallocatedRupees: string;
       paymentMode: string;
@@ -171,6 +186,7 @@ interface ProfileWorkspace {
       allocatedRupees: string;
       status: string;
       businessDate: string;
+      createdAt?: string;
       notes: string | null;
       undoReason: string | null;
     }>;
@@ -1345,7 +1361,10 @@ export default function CustomerProfilePage() {
                 workspace.bills.map((b) => (
                   <tr key={`print_${b.id}`}>
                     <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{b.billNumber}</td>
-                    <td className="border border-slate-300 px-2 py-1 font-mono">{b.date}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">
+                      {b.date}
+                      {b.createdAt ? <span className="text-[10px] text-slate-500 ml-1">{formatTimeIST(b.createdAt)}</span> : null}
+                    </td>
                     <td className="border border-slate-300 px-2 py-1">{b.documentStatus} / {b.status}</td>
                     <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(b.originalFineCharge)}</td>
                     <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(b.settledFine)}</td>
@@ -1393,7 +1412,10 @@ export default function CustomerProfilePage() {
                   return (
                     <tr key={`print_rec_${r.id}`} className={r.status === "REVERSED" ? "opacity-50 line-through" : ""}>
                       <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{r.receiptNumber}</td>
-                      <td className="border border-slate-300 px-2 py-1 font-mono">{r.businessDate}</td>
+                      <td className="border border-slate-300 px-2 py-1 font-mono">
+                        {r.businessDate}
+                        {r.createdAt ? <span className="text-[10px] text-slate-500 ml-1">{formatTimeIST(r.createdAt)}</span> : null}
+                      </td>
                       <td className="border border-slate-300 px-2 py-1 font-semibold">
                         {isAdvEntry ? "Added as Advance" : "Received Fine Gold"}
                         {r.status === "REVERSED" ? " (REVERSED)" : ""}
@@ -1436,7 +1458,10 @@ export default function CustomerProfilePage() {
                 workspace.transactionHistory.cashReceipts.map((cr) => (
                   <tr key={`print_cash_${cr.id}`} className={cr.status === "REVERSED" ? "opacity-50 line-through" : ""}>
                     <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{cr.receiptNumber}</td>
-                    <td className="border border-slate-300 px-2 py-1 font-mono">{cr.businessDate}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">
+                      {cr.businessDate}
+                      {cr.createdAt ? <span className="text-[10px] text-slate-500 ml-1">{formatTimeIST(cr.createdAt)}</span> : null}
+                    </td>
                     <td className="border border-slate-300 px-2 py-1">{cr.paymentMode}</td>
                     <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">₹{Number(cr.amountRupees || 0).toFixed(2)}</td>
                     <td className="border border-slate-300 px-2 py-1 text-right font-mono">₹{Number(cr.unallocatedRupees || 0).toFixed(2)}</td>
@@ -1473,7 +1498,10 @@ export default function CustomerProfilePage() {
               ) : (
                 workspace.transactionHistory.allocations.map((a) => (
                   <tr key={`print_alloc_${a.id}`} className={a.status !== "ACTIVE" ? "opacity-50 line-through" : ""}>
-                    <td className="border border-slate-300 px-2 py-1 font-mono">{a.businessDate}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">
+                      {a.businessDate}
+                      {a.createdAt ? <span className="text-[10px] text-slate-500 ml-1">{formatTimeIST(a.createdAt)}</span> : null}
+                    </td>
                     <td className="border border-slate-300 px-2 py-1 font-mono">{a.goldReceiptNumber || "Cash / Advance"}</td>
                     <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{a.billNumber}</td>
                     <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(a.allocatedFineWeight)}</td>
@@ -3071,7 +3099,10 @@ export default function CustomerProfilePage() {
                     </p>
                   </div>
                   <div className="text-right flex items-center gap-3">
-                    <p className="text-xs text-gray-500">{r.businessDate}</p>
+                    <p className="text-xs text-gray-500">
+                      {r.businessDate}
+                      {r.createdAt ? ` • ${formatTimeIST(r.createdAt)}` : ""}
+                    </p>
                     <button
                       type="button"
                       onClick={() => setPrintingReceipt(r)}
@@ -3722,6 +3753,7 @@ export default function CustomerProfilePage() {
                 </h3>
                 <p className="text-xs font-mono text-slate-600">
                   {printingReceipt.receiptNumber} • {printingReceipt.businessDate}
+                  {printingReceipt.createdAt ? ` • ${formatTimeIST(printingReceipt.createdAt)}` : ""}
                 </p>
               </div>
               <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
@@ -3738,32 +3770,73 @@ export default function CustomerProfilePage() {
                   {customer.name} ({customer.customerCode})
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Fine Gold Received:</span>
-                <span className="font-mono font-extrabold text-emerald-700 text-base">
-                  +{formatWeight3(printingReceipt.totalFineWeight)} g fine
-                </span>
-              </div>
-              {Number(printingReceipt.totalGrossWeight) > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Gross Weight:</span>
-                  <span className="font-mono text-slate-800">
-                    {formatWeight3(printingReceipt.totalGrossWeight)} g
-                  </span>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-slate-600">Unallocated Advance Left:</span>
-                <span className="font-mono font-semibold text-blue-800">
-                  {formatWeight3(printingReceipt.unallocatedFineWeight)} g fine
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 pt-2">
-                <span className="text-slate-600">Customer Remaining Due:</span>
-                <span className="font-mono font-bold text-amber-800">
-                  {formatWeight3(summaryCards.goldDue)} g fine
-                </span>
-              </div>
+              {(() => {
+                const totalFine = Number(printingReceipt.totalFineWeight || 0);
+                const unallocFine = Number(printingReceipt.unallocatedFineWeight || 0);
+                const refundedFine = Number(printingReceipt.refundedFineWeight || 0);
+                const settledFromReceipt = Math.max(0, totalFine - unallocFine - refundedFine);
+                const settledBills = workspace.transactionHistory.allocations.filter(
+                  (a) =>
+                    a.goldReceiptId === printingReceipt.id &&
+                    a.status === "ACTIVE" &&
+                    Number(a.allocatedFineWeight || 0) > 0,
+                );
+                return (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Fine Gold Received:</span>
+                      <span className="font-mono font-extrabold text-emerald-700 text-base">
+                        +{formatWeight3(totalFine)} g fine
+                      </span>
+                    </div>
+                    {Number(printingReceipt.totalGrossWeight) > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Gross Weight:</span>
+                        <span className="font-mono text-slate-800">
+                          {formatWeight3(printingReceipt.totalGrossWeight)} g
+                        </span>
+                      </div>
+                    )}
+                    {settledFromReceipt > 0.0001 && (
+                      <div className="bg-amber-50 border border-amber-200 rounded p-2 space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-amber-900 font-medium">
+                            Settled Against Pending Bills:
+                          </span>
+                          <span className="font-mono font-bold text-amber-900">
+                            -{formatWeight3(settledFromReceipt)} g fine
+                          </span>
+                        </div>
+                        {settledBills.length > 0 && (
+                          <div className="text-[11px] text-amber-800 font-mono">
+                            {settledBills
+                              .map((b) => `${b.billNumber} (${formatWeight3(b.allocatedFineWeight)} g)`)
+                              .join(", ")}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Net Advance Balance (From Receipt):</span>
+                      <span className="font-mono font-semibold text-blue-800">
+                        {formatWeight3(unallocFine)} g fine
+                      </span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-200 pt-2">
+                      <span className="text-slate-600">Total Customer Advance:</span>
+                      <span className="font-mono font-bold text-blue-800">
+                        {formatWeight3(summaryCards.advanceAvailable)} g fine
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Customer Remaining Due:</span>
+                      <span className="font-mono font-bold text-amber-800">
+                        {formatWeight3(summaryCards.goldDue)} g fine
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
               {printingReceipt.notes && (
                 <div className="text-xs text-slate-600 bg-slate-50 p-2 rounded border border-slate-200">
                   <strong>Note:</strong> {printingReceipt.notes}
