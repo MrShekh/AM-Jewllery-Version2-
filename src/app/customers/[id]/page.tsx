@@ -994,13 +994,21 @@ export default function CustomerProfilePage() {
     r: ProfileWorkspace["transactionHistory"]["goldReceipts"][number]
   ) {
     if (!workspace) return;
+    const totalF = Number(r.totalFineWeight || 0);
+    const unallocF = Number(r.unallocatedFineWeight || 0);
+    const refundedF = Number(r.refundedFineWeight || 0);
+    const settledF = Math.max(0, totalF - unallocF - refundedF);
+    const timeStr = formatTimeIST(r.createdAt);
     const lines = [
       `*AM Jewellery — Gold Receipt*`,
-      `Receipt #: ${r.receiptNumber} (${r.businessDate})`,
+      `Receipt #: ${r.receiptNumber} (${r.businessDate}${timeStr ? ` • ${timeStr}` : ""})`,
       `Customer: ${workspace.customer.name}`,
-      `Fine Gold Received: +${formatWeight3(r.totalFineWeight)} g fine`,
-      ...(Number(r.unallocatedFineWeight) > 0
-        ? [`Advance Balance Left: ${formatWeight3(r.unallocatedFineWeight)} g fine`]
+      `Fine Gold Received: +${formatWeight3(totalF)} g fine`,
+      ...(settledF > 0.0001
+        ? [`Settled Against Pending Bills: -${formatWeight3(settledF)} g fine`]
+        : []),
+      ...(unallocF > 0
+        ? [`Advance Balance Left: ${formatWeight3(unallocF)} g fine`]
         : []),
       `Remaining Gold Due: ${formatWeight3(workspace.summaryCards.goldDue)} g fine`,
       ...(r.notes ? [`Note: ${r.notes}`] : []),
@@ -1308,7 +1316,9 @@ export default function CustomerProfilePage() {
             )}
           </div>
           <div className="text-right text-xs">
-            <div className="font-semibold">Date: {new Date().toISOString().slice(0, 10)}</div>
+            <div className="font-semibold">
+              Date: {new Date().toISOString().slice(0, 10)} • {formatTimeIST(new Date().toISOString())}
+            </div>
           </div>
         </div>
 
@@ -1872,7 +1882,10 @@ export default function CustomerProfilePage() {
                     {workspace.transactionHistory.cashReceipts.map((cr) => (
                       <tr key={cr.id}>
                         <td className="p-2 font-mono font-semibold">{cr.receiptNumber}</td>
-                        <td className="p-2 font-mono">{cr.businessDate}</td>
+                        <td className="p-2 font-mono">
+                          {cr.businessDate}
+                          {cr.createdAt ? <span className="text-[11px] text-slate-500 ml-1">{formatTimeIST(cr.createdAt)}</span> : null}
+                        </td>
                         <td className="p-2">{cr.paymentMode}</td>
                         <td className="p-2 text-right font-mono font-bold">
                           ₹{Number(cr.amountRupees || 0).toFixed(2)}
@@ -2909,7 +2922,10 @@ export default function CustomerProfilePage() {
                       <td className="px-3 py-2.5 font-semibold text-gray-900">
                         {b.billNumber}
                       </td>
-                      <td className="px-3 py-2.5 text-gray-600">{b.date}</td>
+                      <td className="px-3 py-2.5 text-gray-600">
+                        {b.date}
+                        {b.createdAt ? <span className="text-[11px] text-gray-400 ml-1">{formatTimeIST(b.createdAt)}</span> : null}
+                      </td>
                       <td className="px-3 py-2.5 text-right">
                         {formatWeight3(b.originalFineCharge)}g
                       </td>
@@ -3267,7 +3283,10 @@ export default function CustomerProfilePage() {
                     <tbody className="divide-y divide-gray-100">
                       {workspace.transactionHistory.allocations.map((a) => (
                         <tr key={a.id}>
-                          <td className="p-2">{a.businessDate}</td>
+                          <td className="p-2">
+                            {a.businessDate}
+                            {a.createdAt ? <span className="text-[11px] text-gray-400 ml-1">{formatTimeIST(a.createdAt)}</span> : null}
+                          </td>
                           <td className="p-2">{a.goldReceiptNumber || "—"}</td>
                           <td className="p-2 font-semibold">{a.billNumber}</td>
                           <td className="p-2 text-right">
