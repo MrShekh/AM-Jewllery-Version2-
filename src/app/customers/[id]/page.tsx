@@ -198,7 +198,7 @@ export default function CustomerProfilePage() {
   const [orderTab, setOrderTab] = useState<OrderTab>("ALL");
   const [activeSection, setActiveSection] = useState<
     "ALL" | "ORDERS" | "BILLS" | "RECEIPTS"
-  >("ALL");
+  >("BILLS");
   const [monthFilter, setMonthFilter] = useState<string>("");
 
   // Edit Customer Form
@@ -1302,12 +1302,15 @@ export default function CustomerProfilePage() {
             <div className="text-lg font-bold font-mono mt-1">{formatWeight3(summaryCards.goldDue)} g</div>
           </div>
           <div className="border border-slate-300 rounded p-2.5">
-            <div className="text-[11px] uppercase font-bold text-slate-600">Total Gold Recovered</div>
+            <div className="text-[11px] uppercase font-bold text-slate-600">Total Gold Received</div>
             <div className="text-lg font-bold font-mono mt-1">{formatWeight3(summaryCards.totalGoldReceivedHistorical)} g</div>
           </div>
           <div className="border border-slate-300 rounded p-2.5">
             <div className="text-[11px] uppercase font-bold text-slate-600">Unused Advance Gold</div>
             <div className="text-lg font-bold font-mono mt-1">{formatWeight3(summaryCards.advanceAvailable)} g</div>
+            <div className="text-[10px] text-slate-500 mt-0.5">
+              Cash Adv: ₹{Number(summaryCards.inrAdvance || 0).toFixed(2)}
+            </div>
           </div>
           <div className="border border-slate-300 rounded p-2.5">
             <div className="text-[11px] uppercase font-bold text-slate-600">Cash / INR Pending</div>
@@ -1317,7 +1320,7 @@ export default function CustomerProfilePage() {
 
         <div>
           <h2 className="text-sm font-bold uppercase border-b border-slate-300 pb-1 mb-2">
-            Bills Summary ({workspace.bills.length})
+            1. Bills &amp; Invoices History ({workspace.bills.length})
           </h2>
           <table className="w-full text-xs border-collapse border border-slate-300">
             <thead>
@@ -1332,45 +1335,153 @@ export default function CustomerProfilePage() {
               </tr>
             </thead>
             <tbody>
-              {workspace.bills.map((b) => (
-                <tr key={`print_${b.id}`}>
-                  <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{b.billNumber}</td>
-                  <td className="border border-slate-300 px-2 py-1 font-mono">{b.date}</td>
-                  <td className="border border-slate-300 px-2 py-1">{b.documentStatus} / {b.status}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(b.originalFineCharge)}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(b.settledFine)}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">{formatWeight3(b.remainingFine)}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right font-mono">₹{Number(b.totalCashRupees || 0).toFixed(2)}</td>
+              {workspace.bills.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="border border-slate-300 px-2 py-2 text-center text-slate-500">
+                    No bills recorded.
+                  </td>
                 </tr>
-              ))}
+              ) : (
+                workspace.bills.map((b) => (
+                  <tr key={`print_${b.id}`}>
+                    <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{b.billNumber}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">{b.date}</td>
+                    <td className="border border-slate-300 px-2 py-1">{b.documentStatus} / {b.status}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(b.originalFineCharge)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(b.settledFine)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">{formatWeight3(b.remainingFine)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono">₹{Number(b.totalCashRupees || 0).toFixed(2)}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
 
         <div>
           <h2 className="text-sm font-bold uppercase border-b border-slate-300 pb-1 mb-2">
-            Gold Received / Recovery History ({workspace.transactionHistory.goldReceipts.length})
+            2. Gold Received &amp; Advance Transactions ({workspace.transactionHistory.goldReceipts.length})
           </h2>
           <table className="w-full text-xs border-collapse border border-slate-300">
             <thead>
               <tr className="bg-slate-100">
                 <th className="border border-slate-300 px-2 py-1 text-left">Receipt #</th>
                 <th className="border border-slate-300 px-2 py-1 text-left">Date</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Entry Type</th>
                 <th className="border border-slate-300 px-2 py-1 text-right">Fine Gold (g)</th>
-                <th className="border border-slate-300 px-2 py-1 text-right">Unallocated Adv (g)</th>
+                <th className="border border-slate-300 px-2 py-1 text-right">Used on Bills (g)</th>
+                <th className="border border-slate-300 px-2 py-1 text-right">Advance Left (g)</th>
                 <th className="border border-slate-300 px-2 py-1 text-left">Notes</th>
               </tr>
             </thead>
             <tbody>
-              {workspace.transactionHistory.goldReceipts.map((r) => (
-                <tr key={`print_rec_${r.id}`}>
-                  <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{r.receiptNumber}</td>
-                  <td className="border border-slate-300 px-2 py-1 font-mono">{r.businessDate}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">{formatWeight3(r.totalFineWeight)}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(r.unallocatedFineWeight)}</td>
-                  <td className="border border-slate-300 px-2 py-1">{r.notes || "—"}</td>
+              {workspace.transactionHistory.goldReceipts.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="border border-slate-300 px-2 py-2 text-center text-slate-500">
+                    No gold receipts recorded.
+                  </td>
                 </tr>
-              ))}
+              ) : (
+                workspace.transactionHistory.goldReceipts.map((r) => {
+                  const totalF = Number(r.totalFineWeight || 0);
+                  const unallocF = Number(r.unallocatedFineWeight || 0);
+                  const refundedF = Number(r.refundedFineWeight || 0);
+                  const usedF = Math.max(0, totalF - unallocF - refundedF);
+                  const isAdvEntry =
+                    (r.notes || "").toLowerCase().includes("advance") ||
+                    (usedF <= 0.0001 && unallocF > 0);
+                  return (
+                    <tr key={`print_rec_${r.id}`} className={r.status === "REVERSED" ? "opacity-50 line-through" : ""}>
+                      <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{r.receiptNumber}</td>
+                      <td className="border border-slate-300 px-2 py-1 font-mono">{r.businessDate}</td>
+                      <td className="border border-slate-300 px-2 py-1 font-semibold">
+                        {isAdvEntry ? "Added as Advance" : "Received Fine Gold"}
+                        {r.status === "REVERSED" ? " (REVERSED)" : ""}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">{formatWeight3(totalF)}</td>
+                      <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(usedF)}</td>
+                      <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">{formatWeight3(unallocF)}</td>
+                      <td className="border border-slate-300 px-2 py-1">{r.notes || "—"}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <h2 className="text-sm font-bold uppercase border-b border-slate-300 pb-1 mb-2">
+            3. Cash Receipts &amp; Direct Cash Payments ({workspace.transactionHistory.cashReceipts.length})
+          </h2>
+          <table className="w-full text-xs border-collapse border border-slate-300">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="border border-slate-300 px-2 py-1 text-left">Receipt #</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Date</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Mode</th>
+                <th className="border border-slate-300 px-2 py-1 text-right">Amount (₹)</th>
+                <th className="border border-slate-300 px-2 py-1 text-right">Advance Left (₹)</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Status / Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {workspace.transactionHistory.cashReceipts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="border border-slate-300 px-2 py-2 text-center text-slate-500">
+                    No cash receipts recorded.
+                  </td>
+                </tr>
+              ) : (
+                workspace.transactionHistory.cashReceipts.map((cr) => (
+                  <tr key={`print_cash_${cr.id}`} className={cr.status === "REVERSED" ? "opacity-50 line-through" : ""}>
+                    <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{cr.receiptNumber}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">{cr.businessDate}</td>
+                    <td className="border border-slate-300 px-2 py-1">{cr.paymentMode}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono font-bold">₹{Number(cr.amountRupees || 0).toFixed(2)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono">₹{Number(cr.unallocatedRupees || 0).toFixed(2)}</td>
+                    <td className="border border-slate-300 px-2 py-1">{cr.status}{cr.notes ? ` • ${cr.notes}` : ""}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <h2 className="text-sm font-bold uppercase border-b border-slate-300 pb-1 mb-2">
+            4. Bill Settlement Allocations ({workspace.transactionHistory.allocations.length})
+          </h2>
+          <table className="w-full text-xs border-collapse border border-slate-300">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="border border-slate-300 px-2 py-1 text-left">Date</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Receipt #</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Applied to Bill #</th>
+                <th className="border border-slate-300 px-2 py-1 text-right">Fine Applied (g)</th>
+                <th className="border border-slate-300 px-2 py-1 text-right">Cash Applied (₹)</th>
+                <th className="border border-slate-300 px-2 py-1 text-left">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {workspace.transactionHistory.allocations.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="border border-slate-300 px-2 py-2 text-center text-slate-500">
+                    No bill settlement allocations recorded.
+                  </td>
+                </tr>
+              ) : (
+                workspace.transactionHistory.allocations.map((a) => (
+                  <tr key={`print_alloc_${a.id}`} className={a.status !== "ACTIVE" ? "opacity-50 line-through" : ""}>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">{a.businessDate}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono">{a.goldReceiptNumber || "Cash / Advance"}</td>
+                    <td className="border border-slate-300 px-2 py-1 font-mono font-semibold">{a.billNumber}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono">{formatWeight3(a.allocatedFineWeight)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right font-mono">₹{Number(a.allocatedRupees || 0).toFixed(2)}</td>
+                    <td className="border border-slate-300 px-2 py-1">{a.status}{a.notes ? ` • ${a.notes}` : ""}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1391,6 +1502,13 @@ export default function CustomerProfilePage() {
             </h1>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2 bg-slate-900 text-white rounded-md hover:bg-slate-800 font-medium text-sm cursor-pointer"
+            >
+              📄 Download / Print Full Ledger PDF
+            </button>
             <Link
               href="/orders"
               className="px-4 py-2 bg-gray-100 text-gray-800 border border-gray-300 rounded-md hover:bg-gray-200 font-medium text-sm"
@@ -2630,9 +2748,9 @@ export default function CustomerProfilePage() {
               No orders in this category.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[440px] border border-gray-200 rounded-md">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
-                <thead className="bg-gray-50">
+                <thead className="bg-gray-50 sticky top-0 z-10">
                   <tr>
                     <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">
                       Bag #
@@ -2730,9 +2848,9 @@ export default function CustomerProfilePage() {
               No bills created yet.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[440px] border border-gray-200 rounded-md">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
-                <thead className="bg-gray-50">
+                <thead className="bg-gray-50 sticky top-0 z-10">
                   <tr>
                     <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">
                       Bill #
@@ -2911,8 +3029,13 @@ export default function CustomerProfilePage() {
               No gold receipts recorded yet.
             </p>
           ) : (
-            <div className="space-y-3">
-              {workspace.transactionHistory.goldReceipts.map((r) => (
+            <div className="space-y-3 max-h-[440px] overflow-y-auto pr-1">
+              {workspace.transactionHistory.goldReceipts.map((r) => {
+                const isAdvEntry =
+                  (r.notes || "").toLowerCase().includes("advance") ||
+                  (Number(r.unallocatedFineWeight) >= Number(r.totalFineWeight) - 0.0001 &&
+                    Number(r.unallocatedFineWeight) > 0);
+                return (
                 <div
                   key={r.id}
                   className={`p-3 rounded-lg border flex flex-wrap justify-between items-center gap-2 ${
@@ -2924,6 +3047,15 @@ export default function CustomerProfilePage() {
                   <div>
                     <span className="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-green-200 text-green-800 mr-2">
                       +{formatWeight3(r.totalFineWeight)}g Fine
+                    </span>
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold mr-2 ${
+                        isAdvEntry
+                          ? "bg-indigo-100 text-indigo-800"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      {isAdvEntry ? "Added as Advance" : "Received Fine Gold"}
                     </span>
                     <span className="text-xs text-gray-500">
                       ({r.receiptNumber})
@@ -2967,7 +3099,8 @@ export default function CustomerProfilePage() {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
