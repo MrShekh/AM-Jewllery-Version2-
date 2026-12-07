@@ -1748,13 +1748,6 @@ export default function CustomerProfilePage() {
               >
                 {showDirectBillForm ? "Cancel Direct Bill" : "+ Direct Bill"}
               </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-3.5 py-1.5 bg-white text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 font-medium text-xs cursor-pointer"
-              >
-                Print Statement
-              </button>
               {actor.role === "OWNER_ADMIN" &&
                 Number(summaryCards.advanceAvailable) > 0 && (
                   <button
