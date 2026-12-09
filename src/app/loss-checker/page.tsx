@@ -262,6 +262,7 @@ export default function QrLossCheckerPage() {
       SETTING: { raw: 0, fine: 0 },
       NOKSI: { raw: 0, fine: 0 },
       FINAL_POLISH: { raw: 0, fine: 0 },
+      REPAIRING: { raw: 0, fine: 0 },
     };
     let grandRaw = 0;
     let grandFine = 0;
@@ -291,6 +292,7 @@ export default function QrLossCheckerPage() {
         SETTING: number;
         NOKSI: number;
         FINAL_POLISH: number;
+        REPAIRING: number;
         totalRaw: number;
         totalFine: number;
       }
@@ -305,6 +307,7 @@ export default function QrLossCheckerPage() {
         SETTING: 0,
         NOKSI: 0,
         FINAL_POLISH: 0,
+        REPAIRING: 0,
         totalRaw: 0,
         totalFine: 0,
       };
@@ -332,6 +335,7 @@ export default function QrLossCheckerPage() {
         SETTING: number;
         NOKSI: number;
         FINAL_POLISH: number;
+        REPAIRING: number;
         totalRaw: number;
         totalFine: number;
       }
@@ -350,6 +354,7 @@ export default function QrLossCheckerPage() {
           SETTING: 0,
           NOKSI: 0,
           FINAL_POLISH: 0,
+          REPAIRING: 0,
           totalRaw: 0,
           totalFine: 0,
         };

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppShell, AppShellUser } from "@/components/AppShell";
 import {
@@ -163,6 +164,46 @@ function RecoveryContent() {
   const [periodRecon, setPeriodRecon] = useState<PeriodReconciliation | null>(
     null
   );
+  const [runningVisits, setRunningVisits] = useState<
+    Array<{
+      processVisitId: string | null;
+      orderProcessId: string;
+      orderId: string;
+      bagNumber: string;
+      orderName: string;
+      orderStatus: string;
+      processType: string;
+      processLabel: string;
+      karigarId: string;
+      karigarName: string;
+      purityLabel: string;
+      touchPercent: string;
+      previousWeighedMetalWeight: string;
+      extraGoldAddedWeight: string;
+      extraMetalReturnedWeight: string;
+      stoneWeight: string;
+      heldByAdmin: boolean;
+      needsWeighing: boolean;
+    }>
+  >([]);
+  const [karigarProcessStatements, setKarigarProcessStatements] = useState<
+    Array<{
+      karigarId: string;
+      karigarName: string;
+      processType: string;
+      processLabel: string;
+      totalHistoricalFine: string;
+      recoveredFine: string;
+      writtenOffFine: string;
+      stillRecoverableFine: string;
+    }>
+  >([]);
+  const [weighVisitId, setWeighVisitId] = useState<string | null>(null);
+  const [weighCurrentMetal, setWeighCurrentMetal] = useState<string>("");
+  const [weighExtraReturned, setWeighExtraReturned] = useState<string>("0");
+  const [weighHoldWithAdmin, setWeighHoldWithAdmin] = useState<boolean>(false);
+  const [weighIncreaseReason, setWeighIncreaseReason] = useState<string>("");
+  const [weighSubmitting, setWeighSubmitting] = useState<boolean>(false);
   const [purities, setPurities] = useState<PurityItem[]>(
     () => getCachedJson<{ purities: PurityItem[] }>("/api/purities")?.purities || []
   );
@@ -173,8 +214,8 @@ function RecoveryContent() {
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
 
-  // Expandable sections (collapsed by default)
-  const [showOrders, setShowOrders] = useState<boolean>(false);
+  // Expandable sections
+  const [showOrders, setShowOrders] = useState<boolean>(true);
   const [showHistory, setShowHistory] = useState<boolean>(true);
   const [printableSettlement, setPrintableSettlement] =
     useState<RecoverySettlementRow | null>(null);
@@ -223,7 +264,7 @@ function RecoveryContent() {
       if (fromDate) qs.set("fromDate", fromDate);
       if (toDate) qs.set("toDate", toDate);
 
-      const [resolvedActor, recData, purData] = await Promise.all([
+      const [resolvedActor, recData, purData, flexData] = await Promise.all([
         fetchActorCached(),
         fetchCachedJson<{
           ok?: boolean;
@@ -238,6 +279,12 @@ function RecoveryContent() {
           "/api/purities",
           { ttlMs: 300_000 }
         ),
+        fetch(
+          `/api/recovery/flexible${
+            karigarFilter ? `?karigarId=${encodeURIComponent(karigarFilter)}` : ""
+          }`,
+          { cache: "no-store" }
+        ).then((r) => r.json()).catch(() => ({ ok: false })),
       ]);
 
       if (!resolvedActor) {
@@ -262,6 +309,10 @@ function RecoveryContent() {
       }
       if (purData.ok) {
         setPurities(purData.purities || []);
+      }
+      if (flexData?.ok) {
+        setRunningVisits(flexData.runningVisitsNeedingWeighing || []);
+        setKarigarProcessStatements(flexData.karigarStatements || []);
       }
     },
     [router, karigarFilter, processFilter, fromDate, toDate]
@@ -1352,6 +1403,238 @@ function RecoveryContent() {
         )}
 
         {/* Expandable Order-Level Details ("View orders") */}
+        {/* Running Orders Needing Current Weighing (Mid-Order / Repair) */}
+        <div className="bg-white border border-amber-300 rounded-xs p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                Running Orders &amp; Repairs Needing Current Weighing ({runningVisits.length})
+              </h3>
+              <p className="text-[11px] text-slate-600">
+                Weigh an unfinished bag or repair mid-work to record its current loss immediately for recovery, without waiting for bag completion.
+              </p>
+            </div>
+          </div>
+
+          {runningVisits.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              No active running visits for this karigar.
+            </p>
+          ) : (
+            <div className="overflow-x-auto border border-slate-200 rounded-xs">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-amber-50 border-b border-amber-200 text-amber-950">
+                    <th className="p-2 text-left">Bag / Order</th>
+                    <th className="p-2 text-left">Process</th>
+                    <th className="p-2 text-left">Karigar</th>
+                    <th className="p-2 text-right">Prev. Weighed (g)</th>
+                    <th className="p-2 text-right">Extra Gold Added (g)</th>
+                    <th className="p-2 text-left">Status</th>
+                    <th className="p-2 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runningVisits.map((rv) => {
+                    const rowKey = rv.processVisitId || rv.orderProcessId;
+                    const isOpen = weighVisitId === rowKey;
+                    const expected =
+                      Number(rv.previousWeighedMetalWeight) +
+                      Number(rv.extraGoldAddedWeight) -
+                      Number(weighExtraReturned || 0);
+                    const previewLoss =
+                      isOpen && weighCurrentMetal !== ""
+                        ? Math.max(0, expected - Number(weighCurrentMetal || 0))
+                        : null;
+                    return (
+                      <React.Fragment key={rowKey}>
+                        <tr className="border-b border-slate-100">
+                          <td className="p-2 font-semibold">
+                            <Link
+                              href={`/orders/${rv.orderId}`}
+                              className="text-blue-700 hover:underline font-mono"
+                            >
+                              #{rv.bagNumber}
+                            </Link>{" "}
+                            <span className="text-slate-700">{rv.orderName}</span>
+                          </td>
+                          <td className="p-2 font-medium">{rv.processLabel}</td>
+                          <td className="p-2">{rv.karigarName}</td>
+                          <td className="p-2 text-right font-mono">
+                            {rv.previousWeighedMetalWeight}g
+                          </td>
+                          <td className="p-2 text-right font-mono">
+                            {rv.extraGoldAddedWeight}g
+                          </td>
+                          <td className="p-2">
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800 border border-amber-300">
+                              {rv.heldByAdmin ? "Held by Admin" : "Needs Weighing"}
+                            </span>
+                          </td>
+                          <td className="p-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isOpen) {
+                                  setWeighVisitId(null);
+                                } else {
+                                  setWeighVisitId(rowKey);
+                                  setWeighCurrentMetal("");
+                                  setWeighExtraReturned("0");
+                                  setWeighHoldWithAdmin(false);
+                                  setWeighIncreaseReason("");
+                                }
+                              }}
+                              className="px-2.5 py-1 bg-slate-900 text-white rounded text-[11px] font-semibold cursor-pointer hover:bg-slate-800"
+                            >
+                              {isOpen ? "Close" : "Weigh Now"}
+                            </button>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="bg-amber-50/60 border-b border-amber-200">
+                            <td colSpan={7} className="p-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                                    Current Metal Weight (g)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.001"
+                                    value={weighCurrentMetal}
+                                    onChange={(e) => setWeighCurrentMetal(e.target.value)}
+                                    placeholder={`Prev ${rv.previousWeighedMetalWeight}`}
+                                    className="w-full border border-slate-300 rounded px-2 py-1 text-xs font-mono bg-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                                    Extra Metal Returned (g)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.001"
+                                    value={weighExtraReturned}
+                                    onChange={(e) => setWeighExtraReturned(e.target.value)}
+                                    className="w-full border border-slate-300 rounded px-2 py-1 text-xs font-mono bg-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                                    Newly Recorded Loss
+                                  </label>
+                                  <div className="border border-amber-300 bg-white rounded px-2 py-1 text-xs font-mono font-bold text-amber-900">
+                                    {previewLoss !== null
+                                      ? `${previewLoss.toFixed(3)} g`
+                                      : "Enter weight"}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 pb-1">
+                                  <input
+                                    id={`hold_${rowKey}`}
+                                    type="checkbox"
+                                    checked={weighHoldWithAdmin}
+                                    onChange={(e) =>
+                                      setWeighHoldWithAdmin(e.target.checked)
+                                    }
+                                  />
+                                  <label
+                                    htmlFor={`hold_${rowKey}`}
+                                    className="text-[11px] font-medium text-slate-700 cursor-pointer"
+                                  >
+                                    Hold order with Admin
+                                  </label>
+                                </div>
+                                <div className="text-right">
+                                  <button
+                                    type="button"
+                                    disabled={weighSubmitting || weighCurrentMetal === ""}
+                                    onClick={async () => {
+                                      setWeighSubmitting(true);
+                                      try {
+                                        const res = await fetch("/api/recovery/flexible", {
+                                          method: "POST",
+                                          headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({
+                                            processVisitId: rv.processVisitId,
+                                            orderProcessId: rv.orderProcessId,
+                                            currentMetalWeight: weighCurrentMetal,
+                                            extraMetalReturnedWeight: weighExtraReturned || 0,
+                                            heldByAdminAfterWeigh: weighHoldWithAdmin,
+                                            weightIncreaseReason:
+                                              weighIncreaseReason || undefined,
+                                          }),
+                                        });
+                                        const j = await res.json();
+                                        if (!res.ok || !j.ok) {
+                                          alert(j.error || "Failed to record weighing");
+                                        } else {
+                                          setWeighVisitId(null);
+                                          await loadWorkspace(true);
+                                        }
+                                      } finally {
+                                        setWeighSubmitting(false);
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 bg-emerald-700 text-white rounded text-xs font-bold cursor-pointer hover:bg-emerald-800 disabled:opacity-50"
+                                  >
+                                    {weighSubmitting ? "Saving..." : "Record Loss & Continue"}
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Karigar Process-Wise Loss Statement */}
+        {karigarProcessStatements.length > 0 && (
+          <div className="bg-white border border-slate-300 rounded-xs p-3 space-y-2">
+            <h3 className="text-xs font-bold text-slate-900">
+              Karigar Statement by Process (Historical Loss vs Recovered vs Still Recoverable)
+            </h3>
+            <div className="overflow-x-auto border border-slate-200 rounded-xs">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                    <th className="p-2 text-left">Karigar</th>
+                    <th className="p-2 text-left">Process</th>
+                    <th className="p-2 text-right">Total Historical Loss (g fine)</th>
+                    <th className="p-2 text-right">Recovered (g fine)</th>
+                    <th className="p-2 text-right">Making / Write-Off (g fine)</th>
+                    <th className="p-2 text-right">Still Recoverable (g fine)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {karigarProcessStatements.map((st) => (
+                    <tr
+                      key={`${st.karigarId}_${st.processType}`}
+                      className="border-b border-slate-100 font-mono tabular-nums"
+                    >
+                      <td className="p-2 font-sans font-semibold">{st.karigarName}</td>
+                      <td className="p-2 font-sans">{st.processLabel}</td>
+                      <td className="p-2 text-right">{st.totalHistoricalFine}</td>
+                      <td className="p-2 text-right text-emerald-700">{st.recoveredFine}</td>
+                      <td className="p-2 text-right text-slate-600">{st.writtenOffFine}</td>
+                      <td className="p-2 text-right font-bold text-amber-800">
+                        {st.stillRecoverableFine}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {showOrders && (
           <div className="bg-white border border-slate-300 rounded-xs p-3 space-y-2">
             <h3 className="text-xs font-bold text-slate-900">
