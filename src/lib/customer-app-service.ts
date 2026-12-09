@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/domain/errors";
 import type { ActorContext } from "@/lib/domain/types";
 import { createInAppNotification, notifyOrganizationManagers } from "@/lib/app-notifications";
-import { formatKolkataDateYYYYMMDD } from "@/lib/date-and-export";
+import { formatKolkataDateYYYYMMDD, parseBusinessDate } from "@/lib/date-and-export";
 
 export const CUSTOMER_STATUS_LABELS: Record<string, string> = {
   AWAITING_APPROVAL: "Order Received",
@@ -104,7 +104,7 @@ export async function submitCustomerOrderRequest(
         submittedByUserId: actor.userId,
         status: "AWAITING_APPROVAL",
         requestedDeliveryDate: input.requestedDeliveryDate
-          ? new Date(input.requestedDeliveryDate)
+          ? parseBusinessDate(input.requestedDeliveryDate)
           : null,
         customerNote: input.customerNote?.trim() || null,
         idempotencyKey: input.idempotencyKey.trim(),
@@ -116,6 +116,23 @@ export async function submitCustomerOrderRequest(
       const design = item.designId ? designMap.get(item.designId) : null;
       if (item.sourceType === "CATALOGUE" && !design) {
         throw new ValidationError("Selected catalogue design was not found");
+      }
+      if (item.sourceType === "CUSTOM") {
+        if (!item.customTitle?.trim()) {
+          throw new ValidationError("Order Name is required for a custom order");
+        }
+        if (!item.purityId?.trim()) {
+          throw new ValidationError("Karat / Purity is required for a custom order");
+        }
+        if (!item.targetWeight || Number(item.targetWeight) <= 0) {
+          throw new ValidationError("Target Weight (> 0g) is required for a custom order");
+        }
+        if (!item.size?.trim()) {
+          throw new ValidationError("Size is required for a custom order");
+        }
+        if (!Array.isArray(item.referenceMediaIds) || item.referenceMediaIds.length === 0) {
+          throw new ValidationError("At least one Reference Photo is required for a custom order");
+        }
       }
       const purity = item.purityId ? purityMap.get(item.purityId) : null;
       if (purity && Number(purity.touchPercent) >= 100) {
@@ -170,7 +187,7 @@ export async function submitCustomerOrderRequest(
           requestedChanges: item.requestedChanges?.trim() || null,
           textInstructions: item.textInstructions?.trim() || null,
           requestedItemDate: item.requestedItemDate
-            ? new Date(item.requestedItemDate)
+            ? parseBusinessDate(item.requestedItemDate)
             : null,
           voiceAttachmentId: item.voiceAttachmentId || null,
           referenceMediaIdsJson: JSON.stringify(
@@ -547,6 +564,146 @@ export async function deleteCustomerOrderRequest(
   });
 
   return { deletedId: reqRow.id, requestNumber: reqRow.requestNumber };
+}
+
+export async function updateCustomerOrderRequestItem(
+  actor: ActorContext,
+  input: {
+    requestId: string;
+    itemId: string;
+    customTitle?: string;
+    purityId?: string;
+    targetWeight?: string | number;
+    size?: string;
+    quantity?: number;
+    textInstructions?: string;
+    requestedDeliveryDate?: string | null;
+    referenceMediaIds?: string[];
+  }
+) {
+  if (actor.role !== "CUSTOMER" || !actor.customerId) {
+    throw new ForbiddenError("Only customers can edit their order requests");
+  }
+  const reqRow = await prisma.customerOrderRequest.findFirst({
+    where: {
+      id: input.requestId,
+      organizationId: actor.organizationId,
+      customerId: actor.customerId,
+    },
+    include: {
+      customer: { select: { name: true } },
+      items: {
+        include: { bagLinks: { select: { id: true } } },
+      },
+    },
+  });
+  if (!reqRow) throw new NotFoundError("Order request not found");
+
+  const hasLinkedBags = reqRow.items.some((it) => it.bagLinks.length > 0);
+  if (
+    hasLinkedBags ||
+    (reqRow.status !== "AWAITING_APPROVAL" && reqRow.status !== "MORE_DETAILS_NEEDED")
+  ) {
+    throw new ConflictError(
+      "Approved or in-production orders cannot be edited directly. Please message the manager."
+    );
+  }
+
+  const item = reqRow.items.find((it) => it.id === input.itemId);
+  if (!item) throw new NotFoundError("Order item not found");
+
+  let nextPurityId = item.purityId;
+  let nextPurityLabel = item.purityLabelSnapshot;
+  if (input.purityId && input.purityId !== item.purityId) {
+    const purity = await prisma.purityDefinition.findFirst({
+      where: {
+        id: input.purityId,
+        organizationId: actor.organizationId,
+        isActive: true,
+      },
+    });
+    if (!purity) throw new ValidationError("Selected purity not found");
+    if (Number(purity.touchPercent) >= 100) {
+      throw new ValidationError("Fine (100%) purity cannot be selected");
+    }
+    nextPurityId = purity.id;
+    nextPurityLabel = purity.displayLabel;
+  }
+
+  const nextMediaIds = Array.isArray(input.referenceMediaIds)
+    ? input.referenceMediaIds
+    : safeJsonArr(item.referenceMediaIdsJson);
+
+  if (item.sourceType === "CUSTOM") {
+    const nextName = input.customTitle?.trim() || safeJsonObj(item.designSnapshotJson).name;
+    const nextSize = input.size !== undefined ? input.size.trim() : item.size;
+    const nextWeight =
+      input.targetWeight !== undefined
+        ? Number(input.targetWeight)
+        : Number(item.targetWeight || 0);
+    if (!nextName) throw new ValidationError("Order Name is required");
+    if (!nextPurityId) throw new ValidationError("Karat / Purity is required");
+    if (!nextWeight || nextWeight <= 0) throw new ValidationError("Target Weight (> 0g) is required");
+    if (!nextSize) throw new ValidationError("Size is required");
+    if (nextMediaIds.length === 0) {
+      throw new ValidationError("At least one Reference Photo is required");
+    }
+  }
+
+  const prevSnap = safeJsonObj(item.designSnapshotJson);
+  const nextSnap = {
+    ...prevSnap,
+    ...(input.customTitle?.trim() ? { name: input.customTitle.trim() } : {}),
+    ...(nextMediaIds[0]
+      ? { thumbnailUrl: `/api/app-attachments/${nextMediaIds[0]}` }
+      : {}),
+  };
+
+  await prisma.$transaction(async (tx) => {
+    if (input.requestedDeliveryDate !== undefined) {
+      await tx.customerOrderRequest.update({
+        where: { id: reqRow.id },
+        data: {
+          requestedDeliveryDate: input.requestedDeliveryDate
+            ? parseBusinessDate(input.requestedDeliveryDate)
+            : null,
+        },
+      });
+    }
+    await tx.customerOrderRequestItem.update({
+      where: { id: item.id },
+      data: {
+        designSnapshotJson: JSON.stringify(nextSnap),
+        purityId: nextPurityId,
+        purityLabelSnapshot: nextPurityLabel,
+        ...(input.targetWeight !== undefined && String(input.targetWeight).trim() !== ""
+          ? {
+              targetWeight: new Prisma.Decimal(
+                Number(input.targetWeight).toFixed(3)
+              ),
+            }
+          : {}),
+        ...(input.size !== undefined ? { size: input.size.trim() || null } : {}),
+        ...(input.quantity !== undefined
+          ? { quantity: Math.max(1, Math.floor(Number(input.quantity || 1))) }
+          : {}),
+        ...(input.textInstructions !== undefined
+          ? { textInstructions: input.textInstructions.trim() || null }
+          : {}),
+        referenceMediaIdsJson: JSON.stringify(nextMediaIds),
+      },
+    });
+  });
+
+  await notifyOrganizationManagers(actor.organizationId, {
+    category: "REQUEST_STATUS",
+    title: `Order Updated: ${reqRow.requestNumber}`,
+    body: `${reqRow.customer.name} updated details/photos on ${reqRow.requestNumber}.`,
+    linkUrl: "/app-orders",
+    metadata: { requestId: reqRow.id, requestNumber: reqRow.requestNumber },
+  });
+
+  return { updated: true, requestNumber: reqRow.requestNumber };
 }
 
 export async function updateCustomerOwnProfile(

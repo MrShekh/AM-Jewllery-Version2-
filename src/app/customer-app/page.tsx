@@ -203,6 +203,20 @@ export default function CustomerAppPage() {
   const [customVoiceId, setCustomVoiceId] = useState<string | null>(null);
   const [customMediaIds, setCustomMediaIds] = useState<string[]>([]);
   const [uploadingCustomPhoto, setUploadingCustomPhoto] = useState(false);
+  const [editingOrderItem, setEditingOrderItem] = useState<{
+    requestId: string;
+    itemId: string;
+    customTitle: string;
+    purityId: string;
+    targetWeight: string;
+    size: string;
+    quantity: number;
+    textInstructions: string;
+    requestedDeliveryDate: string;
+    referenceMediaIds: string[];
+  } | null>(null);
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
+  const [uploadingEditPhoto, setUploadingEditPhoto] = useState(false);
 
   // Workspace state
   const [customer, setCustomer] = useState<{
@@ -561,7 +575,30 @@ export default function CustomerAppPage() {
 
   function addCustomDraftToCart(e: React.FormEvent) {
     e.preventDefault();
-    const title = customTitle.trim() || "Custom Jewellery Design";
+    setError(null);
+    const title = customTitle.trim();
+    const purityId = customPurityId || orderPurities[0]?.id || "";
+    const weightNum = Number(customWeight);
+    if (customMediaIds.length === 0) {
+      setError("Please upload at least 1 Reference Photo for your custom order.");
+      return;
+    }
+    if (!title) {
+      setError("Please enter an Order Name.");
+      return;
+    }
+    if (!purityId) {
+      setError("Please select Karat / Purity.");
+      return;
+    }
+    if (!customWeight.trim() || Number.isNaN(weightNum) || weightNum <= 0) {
+      setError("Please enter a valid Target Weight (g).");
+      return;
+    }
+    if (!customSize.trim()) {
+      setError("Please enter Size.");
+      return;
+    }
     const newId = `ci_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setCart((prev) => [
       ...prev,
@@ -571,14 +608,14 @@ export default function CustomerAppPage() {
         designId: null,
         code: "CUSTOM",
         name: title,
-        thumbnailUrl: customMediaIds[0] ? `/api/app-attachments/${customMediaIds[0]}` : null,
+        thumbnailUrl: `/api/app-attachments/${customMediaIds[0]}`,
         quantity: Math.max(1, customQty),
         size: customSize.trim(),
-        purityId: customPurityId || orderPurities[0]?.id || "",
+        purityId,
         targetWeight: customWeight.trim(),
         requestedChanges: "",
         textInstructions: customInstructions.trim(),
-        requestedItemDate: customDate,
+        requestedItemDate: "",
         voiceAttachmentId: customVoiceId,
         referenceMediaIds: customMediaIds,
       },
@@ -1374,7 +1411,7 @@ export default function CustomerAppPage() {
                 <div className="lg:col-span-7 space-y-4 text-xs">
                   <div>
                     <label className="block font-semibold text-stone-700 mb-1.5">
-                      Jewellery Name *
+                      Order Name *
                     </label>
                     <input
                       type="text"
@@ -1407,7 +1444,7 @@ export default function CustomerAppPage() {
                   {/* Purity Pills */}
                   <div>
                     <label className="block font-semibold text-stone-700 mb-1.5">
-                      Karat / Purity
+                      Karat / Purity *
                     </label>
                     <div className="flex flex-wrap gap-1.5">
                       {orderPurities.map((p) => {
@@ -1433,8 +1470,8 @@ export default function CustomerAppPage() {
                     </div>
                   </div>
 
-                  {/* Qty, Weight, Size, Date */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {/* Qty, Weight, Size (Delivery date is asked once in Cart) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block font-semibold text-stone-700 mb-1">
                         Qty *
@@ -1466,11 +1503,13 @@ export default function CustomerAppPage() {
                     </div>
                     <div>
                       <label className="block font-semibold text-stone-700 mb-1">
-                        Weight (g)
+                        Weight (g) *
                       </label>
                       <input
                         type="number"
                         step="0.001"
+                        min="0.001"
+                        required
                         value={customWeight}
                         onChange={(e) => setCustomWeight(e.target.value)}
                         placeholder="e.g. 12.5"
@@ -1479,25 +1518,15 @@ export default function CustomerAppPage() {
                     </div>
                     <div>
                       <label className="block font-semibold text-stone-700 mb-1">
-                        Size
+                        Size *
                       </label>
                       <input
                         type="text"
+                        required
                         value={customSize}
                         onChange={(e) => setCustomSize(e.target.value)}
                         placeholder="e.g. 14"
                         className="w-full px-3 py-2 border border-stone-200 rounded-xl bg-white focus:outline-none focus:border-[#0F3D2E]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-stone-700 mb-1">
-                        Needed By
-                      </label>
-                      <input
-                        type="date"
-                        value={customDate}
-                        onChange={(e) => setCustomDate(e.target.value)}
-                        className="w-full px-2.5 py-2 border border-stone-200 rounded-xl bg-white font-mono focus:outline-none focus:border-[#0F3D2E]"
                       />
                     </div>
                   </div>
@@ -2164,6 +2193,33 @@ export default function CustomerAppPage() {
                             ) : null
                           )}
                           {(r.status === "AWAITING_APPROVAL" ||
+                            r.status === "MORE_DETAILS_NEEDED") &&
+                            r.items.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const first = r.items[0];
+                                  setOpenOrderMenuId(null);
+                                  setEditingOrderItem({
+                                    requestId: r.id,
+                                    itemId: first.id,
+                                    customTitle: first.designSnapshot?.name || "",
+                                    purityId: first.purityId || orderPurities[0]?.id || "",
+                                    targetWeight: first.targetWeight || "",
+                                    size: first.size || "",
+                                    quantity: first.quantity || 1,
+                                    textInstructions: first.textInstructions || "",
+                                    requestedDeliveryDate: r.requestedDeliveryDate || "",
+                                    referenceMediaIds: first.referenceMediaIds || [],
+                                  });
+                                }}
+                                className="w-full px-3 py-2 text-left flex items-center gap-2 text-[#0F3D2E] hover:bg-emerald-50 font-medium cursor-pointer"
+                              >
+                                <ImagePlus className="w-3.5 h-3.5" />
+                                <span>Edit Order / Add Photo</span>
+                              </button>
+                            )}
+                          {(r.status === "AWAITING_APPROVAL" ||
                             r.status === "MORE_DETAILS_NEEDED" ||
                             r.status === "DECLINED") && (
                             <button
@@ -2225,6 +2281,241 @@ export default function CustomerAppPage() {
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {editingOrderItem && editingOrderItem.requestId === r.id && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-300 space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-amber-950">
+                          Edit Order / Add Forgotten Photo
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => setEditingOrderItem(null)}
+                          className="text-stone-500 hover:text-stone-800 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Order Name *
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrderItem.customTitle}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                customTitle: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Karat / Purity *
+                          </label>
+                          <select
+                            value={editingOrderItem.purityId}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                purityId: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          >
+                            {orderPurities.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.displayLabel}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Weight (g) *
+                          </label>
+                          <input
+                            type="number"
+                            step="0.001"
+                            value={editingOrderItem.targetWeight}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                targetWeight: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Size *
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrderItem.size}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                size: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Requested Delivery Date
+                          </label>
+                          <input
+                            type="date"
+                            value={editingOrderItem.requestedDeliveryDate}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                requestedDeliveryDate: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Notes (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrderItem.textInstructions}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                textInstructions: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-stone-700">
+                            Reference Photos ({editingOrderItem.referenceMediaIds.length})
+                          </span>
+                          <label className="px-2.5 py-1 bg-white border border-stone-300 rounded-lg font-medium text-[#0F3D2E] cursor-pointer hover:bg-stone-50">
+                            {uploadingEditPhoto ? "Uploading..." : "+ Add Photo"}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={uploadingEditPhoto}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                setUploadingEditPhoto(true);
+                                try {
+                                  const fd = new FormData();
+                                  fd.append("file", file);
+                                  fd.append("kind", "IMAGE");
+                                  fd.append("scope", "PRIVATE");
+                                  const res = await fetch("/api/app-attachments", {
+                                    method: "POST",
+                                    body: fd,
+                                  });
+                                  const d = await res.json();
+                                  if (res.ok && d.ok && d.attachment?.id) {
+                                    setEditingOrderItem((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            referenceMediaIds: [
+                                              ...prev.referenceMediaIds,
+                                              d.attachment.id,
+                                            ],
+                                          }
+                                        : prev
+                                    );
+                                  } else {
+                                    setError(d.error || "Photo upload failed");
+                                  }
+                                } finally {
+                                  setUploadingEditPhoto(false);
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {editingOrderItem.referenceMediaIds.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {editingOrderItem.referenceMediaIds.map((mid) => (
+                              <div key={mid} className="relative w-14 h-14 rounded-lg overflow-hidden border border-stone-200">
+                                <img
+                                  src={`/api/app-attachments/${mid}`}
+                                  alt="Ref"
+                                  className="w-full h-full object-cover"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOrderItem((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            referenceMediaIds: prev.referenceMediaIds.filter(
+                                              (x) => x !== mid
+                                            ),
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                  className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingOrderEdit}
+                          onClick={async () => {
+                            setSavingOrderEdit(true);
+                            setError(null);
+                            try {
+                              const res = await fetch("/api/customer-app", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "UPDATE_REQUEST_ITEM",
+                                  ...editingOrderItem,
+                                }),
+                              });
+                              const d = await res.json();
+                              if (!res.ok || !d.ok) {
+                                setError(d.error || "Failed to update order");
+                              } else {
+                                setMessage(`Updated ${r.requestNumber}.`);
+                                setEditingOrderItem(null);
+                                await loadWorkspace();
+                              }
+                            } finally {
+                              setSavingOrderEdit(false);
+                            }
+                          }}
+                          className="px-4 py-1.5 bg-[#0F3D2E] text-white rounded-lg font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {savingOrderEdit ? "Saving..." : "Save Changes"}
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -2339,6 +2630,241 @@ export default function CustomerAppPage() {
                     );
                     })}
                   </div>
+
+                  {editingOrderItem && editingOrderItem.requestId === r.id && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-300 space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-amber-950">
+                          Edit Order / Add Forgotten Photo
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => setEditingOrderItem(null)}
+                          className="text-stone-500 hover:text-stone-800 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Order Name *
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrderItem.customTitle}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                customTitle: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Karat / Purity *
+                          </label>
+                          <select
+                            value={editingOrderItem.purityId}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                purityId: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          >
+                            {orderPurities.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.displayLabel}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Weight (g) *
+                          </label>
+                          <input
+                            type="number"
+                            step="0.001"
+                            value={editingOrderItem.targetWeight}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                targetWeight: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Size *
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrderItem.size}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                size: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Requested Delivery Date
+                          </label>
+                          <input
+                            type="date"
+                            value={editingOrderItem.requestedDeliveryDate}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                requestedDeliveryDate: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-stone-700 mb-1">
+                            Notes (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={editingOrderItem.textInstructions}
+                            onChange={(e) =>
+                              setEditingOrderItem({
+                                ...editingOrderItem,
+                                textInstructions: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 border border-stone-300 rounded-lg bg-white"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-stone-700">
+                            Reference Photos ({editingOrderItem.referenceMediaIds.length})
+                          </span>
+                          <label className="px-2.5 py-1 bg-white border border-stone-300 rounded-lg font-medium text-[#0F3D2E] cursor-pointer hover:bg-stone-50">
+                            {uploadingEditPhoto ? "Uploading..." : "+ Add Photo"}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={uploadingEditPhoto}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                setUploadingEditPhoto(true);
+                                try {
+                                  const fd = new FormData();
+                                  fd.append("file", file);
+                                  fd.append("kind", "IMAGE");
+                                  fd.append("scope", "PRIVATE");
+                                  const res = await fetch("/api/app-attachments", {
+                                    method: "POST",
+                                    body: fd,
+                                  });
+                                  const d = await res.json();
+                                  if (res.ok && d.ok && d.attachment?.id) {
+                                    setEditingOrderItem((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            referenceMediaIds: [
+                                              ...prev.referenceMediaIds,
+                                              d.attachment.id,
+                                            ],
+                                          }
+                                        : prev
+                                    );
+                                  } else {
+                                    setError(d.error || "Photo upload failed");
+                                  }
+                                } finally {
+                                  setUploadingEditPhoto(false);
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {editingOrderItem.referenceMediaIds.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {editingOrderItem.referenceMediaIds.map((mid) => (
+                              <div key={mid} className="relative w-14 h-14 rounded-lg overflow-hidden border border-stone-200">
+                                <img
+                                  src={`/api/app-attachments/${mid}`}
+                                  alt="Ref"
+                                  className="w-full h-full object-cover"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOrderItem((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            referenceMediaIds: prev.referenceMediaIds.filter(
+                                              (x) => x !== mid
+                                            ),
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                  className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingOrderEdit}
+                          onClick={async () => {
+                            setSavingOrderEdit(true);
+                            setError(null);
+                            try {
+                              const res = await fetch("/api/customer-app", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "UPDATE_REQUEST_ITEM",
+                                  ...editingOrderItem,
+                                }),
+                              });
+                              const d = await res.json();
+                              if (!res.ok || !d.ok) {
+                                setError(d.error || "Failed to update order");
+                              } else {
+                                setMessage(`Updated ${r.requestNumber}.`);
+                                setEditingOrderItem(null);
+                                await loadWorkspace();
+                              }
+                            } finally {
+                              setSavingOrderEdit(false);
+                            }
+                          }}
+                          className="px-4 py-1.5 bg-[#0F3D2E] text-white rounded-lg font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {savingOrderEdit ? "Saving..." : "Save Changes"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {!isClosedNegative && (
                     <div className="border-t border-stone-100 pt-2">

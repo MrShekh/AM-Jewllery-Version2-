@@ -7,6 +7,7 @@ import {
   listCustomerOwnWorkspace,
   postCustomerRequestMessage,
   submitCustomerOrderRequest,
+  updateCustomerOrderRequestItem,
   updateCustomerOwnProfile,
 } from "@/lib/customer-app-service";
 
@@ -51,6 +52,24 @@ export async function POST(req: NextRequest) {
           : [],
       });
       return NextResponse.json({ ok: true, message: msg });
+    }
+
+    if (action === "UPDATE_REQUEST_ITEM") {
+      const res = await updateCustomerOrderRequestItem(actor, {
+        requestId: String(body?.requestId || ""),
+        itemId: String(body?.itemId || ""),
+        customTitle: body?.customTitle,
+        purityId: body?.purityId,
+        targetWeight: body?.targetWeight,
+        size: body?.size,
+        quantity: body?.quantity,
+        textInstructions: body?.textInstructions,
+        requestedDeliveryDate: body?.requestedDeliveryDate,
+        referenceMediaIds: Array.isArray(body?.referenceMediaIds)
+          ? body.referenceMediaIds.map(String)
+          : undefined,
+      });
+      return NextResponse.json({ ok: true, ...res });
     }
 
     if (action === "DELETE_REQUEST") {

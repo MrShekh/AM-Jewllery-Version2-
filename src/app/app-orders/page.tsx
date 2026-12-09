@@ -810,6 +810,9 @@ export default function AppOrdersManagerPage() {
                             By {r.submittedByName}
                           </span>
                         )}
+                        <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 font-mono text-[10px] font-semibold">
+                          Requested Delivery: {r.requestedDeliveryDate || "Flexible"}
+                        </span>
                         {r.hasPendingChangeReq && (
                           <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 rounded-full font-semibold text-[10px]">
                             Change Request
@@ -932,26 +935,42 @@ export default function AppOrdersManagerPage() {
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-                      <input
-                        type="date"
-                        value={confirmDateByReq[r.id] ?? r.confirmedDeliveryDate ?? ""}
-                        onChange={(e) =>
-                          setConfirmDateByReq((prev) => ({
-                            ...prev,
-                            [r.id]: e.target.value,
-                          }))
-                        }
-                        className="px-2.5 py-1.5 border border-slate-300 rounded font-mono"
-                      />
-                      <input
-                        type="text"
-                        value={noteByReq[r.id] || ""}
-                        onChange={(e) =>
-                          setNoteByReq((prev) => ({ ...prev, [r.id]: e.target.value }))
-                        }
-                        placeholder="Customer-visible note / details / decline reason..."
-                        className="sm:col-span-2 px-2.5 py-1.5 border border-slate-300 rounded"
-                      />
+                      <div>
+                        <div className="text-[10px] font-semibold text-stone-500 mb-1">
+                          Confirm Delivery Date (Customer asked:{" "}
+                          <span className="font-mono text-blue-700">
+                            {r.requestedDeliveryDate || "Flexible"}
+                          </span>
+                          )
+                        </div>
+                        <input
+                          type="date"
+                          value={
+                            confirmDateByReq[r.id] ??
+                            r.confirmedDeliveryDate ??
+                            r.requestedDeliveryDate ??
+                            ""
+                          }
+                          onChange={(e) =>
+                            setConfirmDateByReq((prev) => ({
+                              ...prev,
+                              [r.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 flex flex-col justify-end">
+                        <input
+                          type="text"
+                          value={noteByReq[r.id] || ""}
+                          onChange={(e) =>
+                            setNoteByReq((prev) => ({ ...prev, [r.id]: e.target.value }))
+                          }
+                          placeholder="Customer-visible note / details / decline reason..."
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                        />
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
