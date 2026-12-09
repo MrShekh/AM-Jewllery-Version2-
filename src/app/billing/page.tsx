@@ -14,6 +14,7 @@ import {
   getCachedJson,
 } from "@/lib/client-cache";
 import { formatWeight3 } from "@/lib/decimal";
+import { getTodayBusinessDateString } from "@/lib/date-and-export";
 import { safeParseJsonResponse } from "@/lib/image-upload";
 import { buildWhatsAppSendUrl } from "@/lib/whatsapp-link";
 
@@ -248,7 +249,7 @@ function BillingWorkspaceInner() {
 
   // New Bill State
   const [billType, setBillType] = useState<"ORDER_DELIVERY" | "MANUAL_COMMERCIAL">("ORDER_DELIVERY");
-  const [billDate, setBillDate] = useState(new Date().toISOString().slice(0, 10));
+  const [billDate, setBillDate] = useState(getTodayBusinessDateString());
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [billNotes, setBillNotes] = useState("");
   const [adminMakingCharge, setAdminMakingCharge] = useState("");
@@ -291,7 +292,7 @@ function BillingWorkspaceInner() {
     destinationAccountName: string;
   } | null>(null);
   const [goldAmountReceived, setGoldAmountReceived] = useState("");
-  const [goldDate, setGoldDate] = useState(new Date().toISOString().slice(0, 10));
+  const [goldDate, setGoldDate] = useState(getTodayBusinessDateString());
   const [goldRef, setGoldRef] = useState("");
   const [goldNotes, setGoldNotes] = useState("");
   const [goldAllocMode, setGoldAllocMode] = useState<"OLDEST_FIRST" | "NONE">("OLDEST_FIRST");
@@ -299,7 +300,7 @@ function BillingWorkspaceInner() {
     { purityId: "", grossWeight: "", touchPercent: "" },
   ]);
 
-  const [cashDate, setCashDate] = useState(new Date().toISOString().slice(0, 10));
+  const [cashDate, setCashDate] = useState(getTodayBusinessDateString());
   const [cashAmount, setCashAmount] = useState("");
   const [cashMode, setCashMode] = useState("CASH");
   const [cashRef, setCashRef] = useState("");

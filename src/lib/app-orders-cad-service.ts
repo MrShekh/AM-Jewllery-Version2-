@@ -10,6 +10,7 @@ import {
   createInAppNotification,
   notifyOrganizationManagers,
 } from "@/lib/app-notifications";
+import { formatKolkataDateYYYYMMDD } from "@/lib/date-and-export";
 
 export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
   if (actor.role !== "OWNER_ADMIN" && actor.role !== "OPERATOR") {
@@ -170,7 +171,7 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
         customerId: r.customerId,
         customerName: r.customer.name,
         confirmedDeliveryDate: r.confirmedDeliveryDate
-          ? r.confirmedDeliveryDate.toISOString().slice(0, 10)
+          ? formatKolkataDateYYYYMMDD(r.confirmedDeliveryDate)
           : null,
         itemId: it.id,
         designCode: String(snap.code || "CUSTOM"),
@@ -249,10 +250,10 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
       ...r,
       submittedByName: userNameById.get(r.submittedByUserId) ?? null,
       requestedDeliveryDate: r.requestedDeliveryDate
-        ? r.requestedDeliveryDate.toISOString().slice(0, 10)
+        ? formatKolkataDateYYYYMMDD(r.requestedDeliveryDate)
         : null,
       confirmedDeliveryDate: r.confirmedDeliveryDate
-        ? r.confirmedDeliveryDate.toISOString().slice(0, 10)
+        ? formatKolkataDateYYYYMMDD(r.confirmedDeliveryDate)
         : null,
       items: r.items.map((it) => ({
         ...it,
@@ -754,7 +755,7 @@ export async function listCadDesignerJobs(actor: ActorContext) {
         : null,
       purityLabel: a.order.purity.displayLabel,
       status: a.status,
-      cadDeadline: a.cadDeadline ? a.cadDeadline.toISOString().slice(0, 10) : null,
+      cadDeadline: a.cadDeadline ? formatKolkataDateYYYYMMDD(a.cadDeadline) : null,
       currentVersion: a.currentVersion,
       acknowledgedVersion: a.acknowledgedVersion,
       hasNewInstruction: a.currentVersion > a.acknowledgedVersion,

@@ -31,6 +31,10 @@ import type {
   CastingLossSummary,
 } from "@/lib/casting-loss";
 import { formatWeight3 } from "@/lib/decimal";
+import {
+  getKolkataMonthKey,
+  getTodayBusinessDateString,
+} from "@/lib/date-and-export";
 
 interface DashboardSummary {
   groupA_adminStock: {
@@ -110,23 +114,23 @@ export default function DashboardPage() {
   );
   const [makingFilter, setMakingFilter] = useState<MakingChargeFilter>("today");
   const [makingMonth, setMakingMonth] = useState<string>(() =>
-    new Date().toISOString().slice(0, 7)
+    getKolkataMonthKey(new Date())
   );
   const [makingFrom, setMakingFrom] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    getTodayBusinessDateString()
   );
   const [makingTo, setMakingTo] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    getTodayBusinessDateString()
   );
   const [castingFilter, setCastingFilter] = useState<CastingLossFilter>("today");
   const [castingMonth, setCastingMonth] = useState<string>(() =>
-    new Date().toISOString().slice(0, 7)
+    getKolkataMonthKey(new Date())
   );
   const [castingFrom, setCastingFrom] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    getTodayBusinessDateString()
   );
   const [castingTo, setCastingTo] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    getTodayBusinessDateString()
   );
   const [showMakingBills, setShowMakingBills] = useState(false);
   const [loading, setLoading] = useState(!cachedDash?.summary);

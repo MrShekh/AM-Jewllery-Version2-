@@ -11,6 +11,7 @@ import {
   getCachedJson,
 } from "@/lib/client-cache";
 import { formatWeight3 } from "@/lib/decimal";
+import { getTodayBusinessDateString } from "@/lib/date-and-export";
 import {
   compressImageFileForUpload,
   safeParseJsonResponse,
@@ -232,7 +233,7 @@ export default function CustomerProfilePage() {
   >("RECEIVE_FINE");
   const [amountReceived, setAmountReceived] = useState<string>("");
   const [receiptDate, setReceiptDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    getTodayBusinessDateString()
   );
   const [referenceNumber, setReferenceNumber] = useState<string>("");
   const [receiptNotes, setReceiptNotes] = useState<string>("");
@@ -341,7 +342,7 @@ export default function CustomerProfilePage() {
   }
   const [showDirectBillForm, setShowDirectBillForm] = useState(false);
   const [directBillDate, setDirectBillDate] = useState(
-    new Date().toISOString().slice(0, 10)
+    getTodayBusinessDateString()
   );
   const [directBillNotes, setDirectBillNotes] = useState("");
   const [directAdminMakingCharge, setDirectAdminMakingCharge] = useState("");
@@ -1317,7 +1318,7 @@ export default function CustomerProfilePage() {
           </div>
           <div className="text-right text-xs">
             <div className="font-semibold">
-              Date: {new Date().toISOString().slice(0, 10)} • {formatTimeIST(new Date().toISOString())}
+              Date: {getTodayBusinessDateString()} • {formatTimeIST(new Date().toISOString())}
             </div>
           </div>
         </div>

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/domain/errors";
 import type { ActorContext } from "@/lib/domain/types";
 import { createInAppNotification, notifyOrganizationManagers } from "@/lib/app-notifications";
+import { formatKolkataDateYYYYMMDD } from "@/lib/date-and-export";
 
 export const CUSTOMER_STATUS_LABELS: Record<string, string> = {
   AWAITING_APPROVAL: "Order Received",
@@ -323,7 +324,7 @@ export async function listCustomerOwnWorkspace(actor: ActorContext) {
       {
         id: b.id,
         billNumber: b.billNumber,
-        billDate: b.billDate.toISOString().slice(0, 10),
+        billDate: formatKolkataDateYYYYMMDD(b.billDate),
         totalFineGold: Number(b.totalFineGold).toFixed(3),
         totalCashRupees: Number(b.totalCashRupees).toFixed(2),
         settlementStatus: b.settlementStatus,
@@ -362,10 +363,10 @@ export async function listCustomerOwnWorkspace(actor: ActorContext) {
         submittedByName: submitterNameById.get(r.submittedByUserId) ?? null,
         statusLabel: CUSTOMER_STATUS_LABELS[r.status] || r.status,
         requestedDeliveryDate: r.requestedDeliveryDate
-          ? r.requestedDeliveryDate.toISOString().slice(0, 10)
+          ? formatKolkataDateYYYYMMDD(r.requestedDeliveryDate)
           : null,
         confirmedDeliveryDate: r.confirmedDeliveryDate
-          ? r.confirmedDeliveryDate.toISOString().slice(0, 10)
+          ? formatKolkataDateYYYYMMDD(r.confirmedDeliveryDate)
           : null,
         linkedBills,
         items: r.items.map((it) => ({
@@ -382,7 +383,7 @@ export async function listCustomerOwnWorkspace(actor: ActorContext) {
     }),
     bills: bills.map((b) => ({
       ...b,
-      billDate: b.billDate.toISOString().slice(0, 10),
+      billDate: formatKolkataDateYYYYMMDD(b.billDate),
       totalFineGold: Number(b.totalFineGold).toFixed(3),
       totalCashRupees: Number(b.totalCashRupees).toFixed(2),
     })),

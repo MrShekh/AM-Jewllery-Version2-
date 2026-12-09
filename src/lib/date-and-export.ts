@@ -44,6 +44,22 @@ export function getTodayBusinessDate(now: Date = new Date()): Date {
 }
 
 /**
+ * Formats a Date or ISO date string as YYYY-MM-DD in Asia/Kolkata timezone.
+ * Prevents the UTC-midnight off-by-one-day shift when reading dates stored at 00:00 IST.
+ */
+export function formatKolkataDateYYYYMMDD(
+  dateInput: Date | string | null | undefined
+): string {
+  if (!dateInput) return "";
+  if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    return dateInput.trim();
+  }
+  const date = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return "";
+  return getTodayBusinessDateString(date);
+}
+
+/**
  * Returns the YYYY-MM month key in Asia/Kolkata timezone for a given date.
  * Used for month filter tabs (which filter rows only and NEVER reset stock or loss balances).
  */

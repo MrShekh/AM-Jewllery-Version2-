@@ -8,7 +8,11 @@ import {
   roundTouch,
   toDecimal,
 } from "../decimal";
-import { getKolkataMonthKey, parseBusinessDate } from "../date-and-export";
+import {
+  formatKolkataDateYYYYMMDD,
+  getKolkataMonthKey,
+  parseBusinessDate,
+} from "../date-and-export";
 import {
   computeOrderLineAmounts,
   getDefaultTemplateConfig,
@@ -10115,7 +10119,7 @@ export class ErpDomainService {
             billAllocationsPreview.push({
               billId: bill.id,
               billNumber: bill.billNumber,
-              billDate: bill.billDate.toISOString().slice(0, 10),
+              billDate: formatKolkataDateYYYYMMDD(bill.billDate),
               fineBefore: bal.fineOutstanding.toFixed(4),
               allocatedFine: toApply.toFixed(4),
               fineAfter: after.toFixed(4),
@@ -10149,7 +10153,7 @@ export class ErpDomainService {
             billAllocationsPreview.push({
               billId: bill.id,
               billNumber: bill.billNumber,
-              billDate: bill.billDate.toISOString().slice(0, 10),
+              billDate: formatKolkataDateYYYYMMDD(bill.billDate),
               fineBefore: bal.fineOutstanding.toFixed(4),
               allocatedFine: ZERO.toFixed(4),
               fineAfter: bal.fineOutstanding.toFixed(4),
@@ -10169,7 +10173,7 @@ export class ErpDomainService {
           billAllocationsPreview.push({
             billId: bill.id,
             billNumber: bill.billNumber,
-            billDate: bill.billDate.toISOString().slice(0, 10),
+            billDate: formatKolkataDateYYYYMMDD(bill.billDate),
             fineBefore: bal.fineOutstanding.toFixed(4),
             allocatedFine: toApply.toFixed(4),
             fineAfter: after.toFixed(4),
@@ -10454,7 +10458,7 @@ export class ErpDomainService {
         unallocatedAdvanceFine: (
           goldReceiptRes?.receipt.unallocatedFineWeight ?? ZERO
         ).toFixed(4),
-        businessDate: businessDate.toISOString().slice(0, 10),
+        businessDate: formatKolkataDateYYYYMMDD(businessDate),
         paymentMode: input.paymentMode ?? "CASH",
         notes: noteText,
       };
@@ -11959,7 +11963,7 @@ export class ErpDomainService {
         return {
           id: b.id,
           billNumber: b.billNumber,
-          billDate: b.billDate.toISOString().slice(0, 10),
+          billDate: formatKolkataDateYYYYMMDD(b.billDate),
           billType: b.billType,
           status: b.status,
           deliveryStatus: b.deliveryStatus,
@@ -12024,7 +12028,7 @@ export class ErpDomainService {
         receiptNumber: r.receiptNumber,
         customerId: r.customerId,
         customerName: customerMap.get(r.customerId)?.name || "",
-        businessDate: r.businessDate.toISOString().slice(0, 10),
+        businessDate: formatKolkataDateYYYYMMDD(r.businessDate),
         totalGrossWeight: r.totalGrossWeight.toFixed(3),
         totalFineWeight: r.totalFineWeight.toFixed(4),
         unallocatedFineWeight: r.unallocatedFineWeight.toFixed(4),
@@ -12050,7 +12054,7 @@ export class ErpDomainService {
         receiptNumber: r.receiptNumber,
         customerId: r.customerId,
         customerName: customerMap.get(r.customerId)?.name || "",
-        businessDate: r.businessDate.toISOString().slice(0, 10),
+        businessDate: formatKolkataDateYYYYMMDD(r.businessDate),
         amountRupees: r.amountRupees.toFixed(2),
         unallocatedRupees: r.unallocatedRupees.toFixed(2),
         paymentMode: r.paymentMode,
@@ -12085,7 +12089,7 @@ export class ErpDomainService {
           allocatedFineWeight: a.allocatedFineWeight.toFixed(4),
           allocatedRupees: a.allocatedRupees.toFixed(2),
           status: a.status,
-          businessDate: a.businessDate.toISOString().slice(0, 10),
+          businessDate: formatKolkataDateYYYYMMDD(a.businessDate),
           notes: a.notes,
         })),
         templates: templates.map((t) => parseTemplateEntity(t)),
@@ -12207,7 +12211,7 @@ export class ErpDomainService {
           id: o.id,
           bagNumber: o.bagNumber,
           orderName: o.orderName,
-          date: o.orderDate.toISOString().slice(0, 10),
+          date: formatKolkataDateYYYYMMDD(o.orderDate),
           status: o.status,
           displayTabStatus,
           billingStatus: o.billingStatus,
@@ -12237,7 +12241,7 @@ export class ErpDomainService {
         return {
           id: b.id,
           billNumber: b.billNumber,
-          date: b.billDate.toISOString().slice(0, 10),
+          date: formatKolkataDateYYYYMMDD(b.billDate),
           createdAt: b.createdAt.toISOString(),
           originalFineCharge: b.totalFineGold.toFixed(4),
           settledFine: bal.finePaid.toFixed(4),
@@ -12308,7 +12312,7 @@ export class ErpDomainService {
       const rawEvents: RawStatementEvent[] = [];
 
       for (const b of bills) {
-        const bDate = b.billDate.toISOString().slice(0, 10);
+        const bDate = formatKolkataDateYYYYMMDD(b.billDate);
         rawEvents.push({
           id: `stmt_bill_${b.id}`,
           timestamp: b.billDate.getTime() + 100,
@@ -12345,7 +12349,7 @@ export class ErpDomainService {
       }
 
       for (const r of goldReceipts) {
-        const rDate = r.businessDate.toISOString().slice(0, 10);
+        const rDate = formatKolkataDateYYYYMMDD(r.businessDate);
         const modeDesc =
           r.inputModeSnapshot === "PHYSICAL_AT_CONFIGURED_TOUCH"
             ? `${r.totalGrossWeight.toFixed(3)}g physical`
@@ -12409,7 +12413,7 @@ export class ErpDomainService {
           const refundFine = outEntry ? outEntry.signedFineDelta.abs() : ZERO;
           const refStr = jtx.sourceReference ?? "";
           const refundNumber = refStr.split("|")[2] || refStr || "CRF";
-          const refDate = jtx.businessDate.toISOString().slice(0, 10);
+          const refDate = formatKolkataDateYYYYMMDD(jtx.businessDate);
           rawEvents.push({
             id: `stmt_refund_${jtx.id}`,
             timestamp: jtx.businessDate.getTime() + 300,
@@ -12435,7 +12439,7 @@ export class ErpDomainService {
         const rcp = a.goldReceiptId
           ? goldReceiptMap.get(a.goldReceiptId)
           : undefined;
-        const aDate = a.businessDate.toISOString().slice(0, 10);
+        const aDate = formatKolkataDateYYYYMMDD(a.businessDate);
         rawEvents.push({
           id: `stmt_alloc_${a.id}`,
           timestamp: a.businessDate.getTime() + 400,
@@ -12457,7 +12461,7 @@ export class ErpDomainService {
         });
 
         if (a.status === "UNDONE" || a.status === "RELEASED_ON_BILL_CANCEL") {
-          const uDate = (a.undoneAt ?? a.createdAt).toISOString().slice(0, 10);
+          const uDate = formatKolkataDateYYYYMMDD(a.undoneAt ?? a.createdAt);
           rawEvents.push({
             id: `stmt_alloc_undo_${a.id}`,
             timestamp: (a.undoneAt ?? a.createdAt).getTime() + 450,
@@ -12657,7 +12661,7 @@ export class ErpDomainService {
           goldReceipts: goldReceipts.map((r) => ({
             id: r.id,
             receiptNumber: r.receiptNumber,
-            businessDate: r.businessDate.toISOString().slice(0, 10),
+            businessDate: formatKolkataDateYYYYMMDD(r.businessDate),
             createdAt: r.createdAt.toISOString(),
             totalGrossWeight: r.totalGrossWeight.toFixed(3),
             totalFineWeight: r.totalFineWeight.toFixed(4),
@@ -12682,7 +12686,7 @@ export class ErpDomainService {
           cashReceipts: cashReceipts.map((r) => ({
             id: r.id,
             receiptNumber: r.receiptNumber,
-            businessDate: r.businessDate.toISOString().slice(0, 10),
+            businessDate: formatKolkataDateYYYYMMDD(r.businessDate),
             createdAt: r.createdAt.toISOString(),
             amountRupees: r.amountRupees.toFixed(2),
             unallocatedRupees: r.unallocatedRupees.toFixed(2),
@@ -12704,7 +12708,7 @@ export class ErpDomainService {
             allocatedFineWeight: a.allocatedFineWeight.toFixed(4),
             allocatedRupees: a.allocatedRupees.toFixed(2),
             status: a.status,
-            businessDate: a.businessDate.toISOString().slice(0, 10),
+            businessDate: formatKolkataDateYYYYMMDD(a.businessDate),
             createdAt: a.createdAt.toISOString(),
             notes: a.notes,
             undoReason: a.undoReason,
@@ -13349,7 +13353,7 @@ export class ErpDomainService {
         return {
           id: s.id,
           saleNumber: s.saleNumber,
-          businessDate: s.businessDate.toISOString().slice(0, 10),
+          businessDate: formatKolkataDateYYYYMMDD(s.businessDate),
           purityId: s.purityId,
           purityLabel: p?.displayLabel ?? s.purityId,
           physicalWeight: s.physicalWeight.toFixed(3),
@@ -13590,7 +13594,7 @@ export class ErpDomainService {
         id: c.id,
         conversionNumber: c.conversionNumber,
         conversionType: c.conversionType,
-        businessDate: c.businessDate.toISOString().slice(0, 10),
+        businessDate: formatKolkataDateYYYYMMDD(c.businessDate),
         sourcePurityId: c.sourcePurityId,
         sourcePurityLabel: pMap.get(c.sourcePurityId)?.displayLabel ?? c.sourcePurityId,
         sourceWeight: c.sourceWeight.toFixed(3),
@@ -14035,7 +14039,7 @@ export class ErpDomainService {
         return {
           id: b.id,
           billNumber: b.billNumber,
-          billDate: b.billDate.toISOString().slice(0, 10),
+          billDate: formatKolkataDateYYYYMMDD(b.billDate),
           totalFineGold: b.totalFineGold.toFixed(4),
           allocatedFine: allocFine.toFixed(4),
           outstandingFine: (outFine.gt(ZERO) ? outFine : ZERO).toFixed(4),
@@ -14162,7 +14166,7 @@ export class ErpDomainService {
       );
       return {
         billNumber: bill.billNumber,
-        billDate: bill.billDate.toISOString().slice(0, 10),
+        billDate: formatKolkataDateYYYYMMDD(bill.billDate),
         status: bill.status,
         customerName: customer?.name ?? "Customer",
         totalFineGold: bill.totalFineGold.toFixed(4),

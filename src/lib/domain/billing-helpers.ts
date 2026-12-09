@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { roundInternal, ZERO, DecimalInput, toDecimal } from "../decimal";
+import { formatKolkataDateYYYYMMDD } from "../date-and-export";
 import {
   BillingBasis,
   BillTemplateEntity,
@@ -252,7 +253,7 @@ export function renderBillSnapshotHtml(params: {
   const lbl = template.columnLabels;
   const widthPx = template.paperSize === "A5" ? "540px" : "760px";
   const fontSize = `${template.fontSizePx}px`;
-  const billDateStr = bill.billDate.toISOString().slice(0, 10);
+  const billDateStr = formatKolkataDateYYYYMMDD(bill.billDate);
 
   const logoSafe = sanitizeImageUrl(template.logoUrl);
   const sigSafe = sanitizeImageUrl(template.signatureUrl);

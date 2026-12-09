@@ -4,6 +4,7 @@ import {
 } from "@/components/previews/v1/ManufacturingWorksheetPreview";
 import { ManufacturingWorksheetData } from "@/components/previews/v1/manufacturingWorksheetGenerator";
 import { PROCESS_DISPLAY_LABELS, ProcessType } from "@/lib/domain/types";
+import { formatKolkataDateYYYYMMDD } from "@/lib/date-and-export";
 
 export interface V2OrderPreviewInput {
   orderId?: string;
@@ -29,9 +30,9 @@ function toIsoDatePart(d: string | Date | null | undefined): string {
     if (/^\d{4}-\d{2}-\d{2}$/.test(d.trim())) return d.trim();
     const parsed = new Date(d);
     if (Number.isNaN(parsed.getTime())) return d;
-    return parsed.toISOString().slice(0, 10);
+    return formatKolkataDateYYYYMMDD(parsed);
   }
-  return d.toISOString().slice(0, 10);
+  return formatKolkataDateYYYYMMDD(d);
 }
 
 export function parseAdDetailsFromJson(
