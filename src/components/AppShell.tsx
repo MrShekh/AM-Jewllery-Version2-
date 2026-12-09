@@ -23,6 +23,7 @@ import {
   Flame,
   ShoppingBag,
   BookOpen,
+  CalendarClock,
 } from "lucide-react";
 import jsQR from "jsqr";
 import { StagingBanner } from "@/components/StagingBanner";
@@ -145,6 +146,12 @@ export const AppShell: React.FC<{
       matchPath: "/production-register",
       label: "Orders",
       icon: ClipboardList,
+    },
+    {
+      href: "/scheduler",
+      matchPath: "/scheduler",
+      label: "Scheduler",
+      icon: CalendarClock,
     },
     {
       href: "/directory?tab=customers",

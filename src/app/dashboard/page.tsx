@@ -15,6 +15,7 @@ import {
   Vault,
   Hammer,
   TrendingUp,
+  CalendarClock,
 } from "lucide-react";
 import {
   fetchActorCached,
@@ -30,6 +31,7 @@ import type {
   CastingLossFilter,
   CastingLossSummary,
 } from "@/lib/casting-loss";
+import type { SchedulerAlertsSummary } from "@/lib/scheduler-service";
 import { formatWeight3 } from "@/lib/decimal";
 import {
   getKolkataMonthKey,
@@ -100,6 +102,7 @@ export default function DashboardPage() {
     summary: DashboardSummary;
     adminMakingCharge?: AdminMakingChargeSummary | null;
     castingLoss?: CastingLossSummary | null;
+    schedulerAlerts?: SchedulerAlertsSummary | null;
   }>("/api/dashboard");
   const [user, setUser] = useState<AppShellUser | null>(() => getCachedActor());
   const [summary, setSummary] = useState<DashboardSummary | null>(
@@ -112,6 +115,10 @@ export default function DashboardPage() {
   const [castingLoss, setCastingLoss] = useState<CastingLossSummary | null>(
     () => cachedDash?.castingLoss || null
   );
+  const [schedulerAlerts, setSchedulerAlerts] =
+    useState<SchedulerAlertsSummary | null>(
+      () => cachedDash?.schedulerAlerts || null
+    );
   const [makingFilter, setMakingFilter] = useState<MakingChargeFilter>("today");
   const [makingMonth, setMakingMonth] = useState<string>(() =>
     getKolkataMonthKey(new Date())
@@ -206,6 +213,7 @@ export default function DashboardPage() {
           summary: DashboardSummary;
           adminMakingCharge?: AdminMakingChargeSummary | null;
           castingLoss?: CastingLossSummary | null;
+          schedulerAlerts?: SchedulerAlertsSummary | null;
           error?: string;
         }>(dashUrl, {
           force: force || activeFilter !== "today" || activeCastingFilter !== "today",
@@ -219,6 +227,9 @@ export default function DashboardPage() {
       }
       if (d.castingLoss !== undefined) {
         setCastingLoss(d.castingLoss);
+      }
+      if (d.schedulerAlerts !== undefined) {
+        setSchedulerAlerts(d.schedulerAlerts);
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load home summary");
@@ -262,6 +273,42 @@ export default function DashboardPage() {
             Refresh
           </button>
         </div>
+
+        {/* Delivery Deadline Alerts Banner */}
+        {schedulerAlerts &&
+          (schedulerAlerts.overdueCount > 0 ||
+            schedulerAlerts.dueIn3DaysNotReadyCount > 0 ||
+            schedulerAlerts.urgentCount > 0) && (
+            <Link
+              href="/scheduler"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-amber-300 bg-amber-50 px-4 py-3 text-xs hover:bg-amber-100/80 transition-colors shadow-2xs"
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 font-extrabold text-amber-900">
+                  <CalendarClock className="h-4 w-4 text-amber-700" />
+                  Delivery Alerts:
+                </span>
+                {schedulerAlerts.overdueCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300 font-bold">
+                    {schedulerAlerts.overdueCount} Overdue
+                  </span>
+                )}
+                {schedulerAlerts.dueIn3DaysNotReadyCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300 font-bold">
+                    {schedulerAlerts.dueIn3DaysNotReadyCount} Due in ≤ 3 Days (Not Ready)
+                  </span>
+                )}
+                {schedulerAlerts.urgentCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold">
+                    {schedulerAlerts.urgentCount} Urgent
+                  </span>
+                )}
+              </div>
+              <span className="font-bold text-amber-900 underline">
+                Open Delivery Scheduler →
+              </span>
+            </Link>
+          )}
 
         {/* 4 Useful Everyday Shortcuts */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

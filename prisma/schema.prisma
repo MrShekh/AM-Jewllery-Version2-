@@ -472,12 +472,27 @@ model Order {
   attachments          Attachment[]
   requestBagLinks      RequestBagLink[]
   cadAssignment        OrderCadAssignment?
+  scheduleMeta         OrderScheduleMeta?
 
   @@unique([organizationId, bagNumber])
   @@index([organizationId, status])
   @@index([organizationId, orderDate])
   @@index([organizationId, customerId])
   @@index([organizationId, registerSheetId])
+}
+
+model OrderScheduleMeta {
+  id             String   @id @default(cuid())
+  organizationId String
+  orderId        String   @unique
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  priority       String   @default("NORMAL") // URGENT | HIGH | NORMAL | LOW
+  schedulerNote  String?
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, priority])
 }
 
 model RegisterSheet {
