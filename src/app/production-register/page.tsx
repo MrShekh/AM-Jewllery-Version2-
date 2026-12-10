@@ -1462,12 +1462,44 @@ function ProductionRegisterContent() {
         id: "bagNumber",
         header: "Bag #",
         cell: ({ row }) => (
-          <Link
-            href={`/orders/${row.original.order.id}`}
-            className="font-mono font-bold text-blue-800 hover:underline"
-          >
-            #{row.original.order.bagNumber}
-          </Link>
+          <div className="space-y-1">
+            <Link
+              href={`/orders/${row.original.order.id}`}
+              className="font-mono font-bold text-blue-800 hover:underline block"
+            >
+              #{row.original.order.bagNumber}
+            </Link>
+            {row.original.order.registerSheetId && (
+              <button
+                type="button"
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  setActionError(null);
+                  const res = await fetch("/api/orders/sheets", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      action: "MOVE_TO_ACTIVE",
+                      orderId: row.original.order.id,
+                    }),
+                  });
+                  const d = await res.json();
+                  if (!res.ok || !d.ok) {
+                    setActionError(d.error || "Failed to move bag");
+                  } else {
+                    setActionSuccess(
+                      `Moved Bag #${row.original.order.bagNumber} to Active Sheet.`
+                    );
+                    await loadRegister(true);
+                  }
+                }}
+                className="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100 cursor-pointer"
+                title="Move this bag back to Active Sheet (zero stock impact)"
+              >
+                → Active
+              </button>
+            )}
+          </div>
         ),
       },
       {
@@ -2475,6 +2507,35 @@ function ProductionRegisterContent() {
                 }`}
               >
                 All Orders
+              </button>
+            )}
+            {activeSheetId !== "ACTIVE" && activeSheetId !== "ALL" && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setActionError(null);
+                  const res = await fetch("/api/orders/sheets", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      action: "MOVE_UNSTARTED_TO_ACTIVE",
+                      sourceSheetId: activeSheetId,
+                    }),
+                  });
+                  const d = await res.json();
+                  if (!res.ok || !d.ok) {
+                    setActionError(d.error || "Failed to move unstarted bags");
+                  } else {
+                    setActionSuccess(
+                      `Moved ${d.movedCount} unstarted bag(s) to Active Sheet.`
+                    );
+                    await loadRegister(true);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-xs font-semibold bg-blue-50 text-blue-800 border border-blue-300 hover:bg-blue-100 cursor-pointer"
+                title="Move all CREATED (not yet started) bags in this folder to Active Sheet"
+              >
+                Move Unstarted Bags → Active Sheet
               </button>
             )}
             <div className="ml-auto flex items-center gap-3 font-mono text-[11px]">

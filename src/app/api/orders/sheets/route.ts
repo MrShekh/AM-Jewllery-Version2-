@@ -145,3 +145,52 @@ export async function POST(req: NextRequest) {
     return handleApiError(err);
   }
 }
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+    const body = await req.json().catch(() => ({}));
+    const action = String(body.action || "");
+
+    if (action === "MOVE_TO_ACTIVE") {
+      const orderId = String(body.orderId || "").trim();
+      if (!orderId) {
+        throw new ValidationError("orderId is required");
+      }
+      const updated = await prisma.order.updateMany({
+        where: {
+          id: orderId,
+          organizationId: actor.organizationId,
+        },
+        data: { registerSheetId: null },
+      });
+      return NextResponse.json({
+        ok: true,
+        movedCount: updated.count,
+      });
+    }
+
+    if (action === "MOVE_UNSTARTED_TO_ACTIVE") {
+      const sourceSheetId = String(body.sourceSheetId || "").trim();
+      if (!sourceSheetId) {
+        throw new ValidationError("sourceSheetId is required");
+      }
+      const updated = await prisma.order.updateMany({
+        where: {
+          organizationId: actor.organizationId,
+          registerSheetId: sourceSheetId,
+          status: "CREATED",
+        },
+        data: { registerSheetId: null },
+      });
+      return NextResponse.json({
+        ok: true,
+        movedCount: updated.count,
+      });
+    }
+
+    throw new ValidationError(`Unknown action: ${action}`);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
