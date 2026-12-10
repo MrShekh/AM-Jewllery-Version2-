@@ -2330,11 +2330,16 @@ function ProductionRegisterContent() {
                   type="button"
                   disabled={savingSheet}
                   onClick={async () => {
-                    if (
-                      !window.confirm(
-                        "Complete & Save Sheet? All COMPLETED orders in the active sheet will be saved into a new sheet folder, and in-process orders will stay on your active sheet."
-                      )
-                    ) {
+                    const defaultTitle = new Intl.DateTimeFormat("en-US", {
+                      timeZone: "Asia/Kolkata",
+                      month: "short",
+                      year: "numeric",
+                    }).format(new Date());
+                    const folderName = window.prompt(
+                      "Enter Folder / Sheet Name (e.g. 'Nov 2026' or 'Till 10 Dec').\nALL current orders (ongoing + completed) will move into this folder so you can start a fresh Active Sheet. Previous folders stay editable and gold stock is unaffected:",
+                      defaultTitle
+                    );
+                    if (folderName === null) {
                       return;
                     }
                     setActionError(null);
@@ -2344,14 +2349,14 @@ function ProductionRegisterContent() {
                       const res = await fetch("/api/orders/sheets", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({}),
+                        body: JSON.stringify({ title: folderName.trim() }),
                       });
                       const data = await res.json();
                       if (!res.ok || !data.ok) {
-                        setActionError(data.error || "Failed to save sheet");
+                        setActionError(data.error || "Failed to save folder");
                       } else {
                         setActionSuccess(
-                          `Saved ${data.sheet.title} (${data.sheet.orderCount} completed orders). Active sheet is ready for new work!`
+                          `Saved ${data.sheet.title} (${data.sheet.orderCount} orders moved to folder). Active sheet is ready for new orders!`
                         );
                         await loadRegister(true);
                       }
@@ -2361,7 +2366,7 @@ function ProductionRegisterContent() {
                   }}
                   className="px-2.5 py-1.5 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs cursor-pointer disabled:opacity-60"
                 >
-                  {savingSheet ? "Saving Sheet..." : "Complete & Save Sheet"}
+                  {savingSheet ? "Saving Folder..." : "Save to Folder & Start New Sheet"}
                 </button>
               )}
             </div>

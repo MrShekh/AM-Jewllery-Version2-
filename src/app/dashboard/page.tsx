@@ -119,6 +119,17 @@ export default function DashboardPage() {
     useState<SchedulerAlertsSummary | null>(
       () => cachedDash?.schedulerAlerts || null
     );
+  const [folderSummaries, setFolderSummaries] = useState<
+    Array<{
+      id: string;
+      title: string;
+      orderCount: number;
+      inProcessCount: number;
+      completedCount: number;
+      totalIssuedWeight: string;
+      totalLossWeight: string;
+    }>
+  >([]);
   const [makingFilter, setMakingFilter] = useState<MakingChargeFilter>("today");
   const [makingMonth, setMakingMonth] = useState<string>(() =>
     getKolkataMonthKey(new Date())
@@ -214,6 +225,15 @@ export default function DashboardPage() {
           adminMakingCharge?: AdminMakingChargeSummary | null;
           castingLoss?: CastingLossSummary | null;
           schedulerAlerts?: SchedulerAlertsSummary | null;
+          folderSummaries?: Array<{
+            id: string;
+            title: string;
+            orderCount: number;
+            inProcessCount: number;
+            completedCount: number;
+            totalIssuedWeight: string;
+            totalLossWeight: string;
+          }>;
           error?: string;
         }>(dashUrl, {
           force: force || activeFilter !== "today" || activeCastingFilter !== "today",
@@ -230,6 +250,9 @@ export default function DashboardPage() {
       }
       if (d.schedulerAlerts !== undefined) {
         setSchedulerAlerts(d.schedulerAlerts);
+      }
+      if (d.folderSummaries !== undefined) {
+        setFolderSummaries(d.folderSummaries);
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load home summary");
@@ -309,6 +332,45 @@ export default function DashboardPage() {
               </span>
             </Link>
           )}
+
+        {/* Production Folders Summary (Active Sheet vs Saved Folders) */}
+        {folderSummaries.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900">
+                Production Folders / Sheets (Physical Gold &amp; Custody Remain Global Totals Below)
+              </div>
+              <Link
+                href="/production-register"
+                className="text-[11px] font-semibold text-blue-700 hover:underline"
+              >
+                Open Orders &amp; Folders →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {folderSummaries.slice(0, 8).map((f) => (
+                <div
+                  key={f.id}
+                  className={`rounded-md border p-2.5 text-xs ${
+                    f.id === "ACTIVE"
+                      ? "bg-blue-50/70 border-blue-200"
+                      : "bg-slate-50 border-slate-200"
+                  }`}
+                >
+                  <div className="font-bold text-slate-900 truncate">
+                    {f.title}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-1">
+                    {f.orderCount} Orders ({f.inProcessCount} Running, {f.completedCount} Done)
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-700 mt-0.5">
+                    Issued: {f.totalIssuedWeight}g • Loss: {f.totalLossWeight}g
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 4 Useful Everyday Shortcuts */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

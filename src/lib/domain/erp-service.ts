@@ -6968,6 +6968,7 @@ export class ErpDomainService {
       karigarId?: string;
       processType?: ProcessType;
       orderId?: string;
+      sheetId?: string;
       fromDate?: string;
       toDate?: string;
       settlementStatus?: "ALL" | "OUTSTANDING" | "PARTIAL" | "SETTLED";
@@ -7058,6 +7059,7 @@ export class ErpDomainService {
           return {
             id: l.id,
             orderId: l.orderId,
+            registerSheetId: order?.registerSheetId ?? null,
             bagNumber: order?.bagNumber ?? "-",
             orderName: order?.orderName ?? "-",
             orderStatus: order?.status ?? "-",
@@ -7097,6 +7099,16 @@ export class ErpDomainService {
         if (filters?.processType && row.processType !== filters.processType)
           return false;
         if (filters?.orderId && row.orderId !== filters.orderId) return false;
+        if (filters?.sheetId === "ACTIVE" && row.registerSheetId !== null)
+          return false;
+        if (
+          filters?.sheetId &&
+          filters.sheetId !== "ACTIVE" &&
+          filters.sheetId !== "ALL" &&
+          row.registerSheetId !== filters.sheetId
+        ) {
+          return false;
+        }
         if (
           filters?.settlementStatus &&
           filters.settlementStatus !== "ALL" &&
@@ -7137,7 +7149,14 @@ export class ErpDomainService {
           : ZERO;
         const custodyFine = kAcct ? lineFineByAcct.get(kAcct.id) ?? ZERO : ZERO;
 
-        const kLosses = allEligibleLossRows.filter((l) => l.karigarId === k.id);
+        const kLosses = allEligibleLossRows.filter((l) => {
+          if (l.karigarId !== k.id) return false;
+          if (filters?.sheetId === "ACTIVE") return l.registerSheetId === null;
+          if (filters?.sheetId && filters.sheetId !== "ALL") {
+            return l.registerSheetId === filters.sheetId;
+          }
+          return true;
+        });
         const eligibleOriginalFine = kLosses.reduce(
           (s, l) => roundInternal(s.add(l.originalFineLoss)),
           ZERO

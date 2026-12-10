@@ -375,9 +375,18 @@ export async function getKarigarDirectoryStats(organizationId: string): Promise<
 
 export async function getKarigarProfileWorkspace(
   actor: ActorContext,
-  karigarId: string
+  karigarId: string,
+  sheetId?: string
 ) {
-  const [karigarRow, processes, losses, recoveryWorkspace] = await Promise.all([
+  const sheetWhere =
+    sheetId === "ACTIVE"
+      ? { registerSheetId: null }
+      : sheetId && sheetId !== "ALL"
+      ? { registerSheetId: sheetId }
+      : {};
+
+  const [karigarRow, processes, losses, recoveryWorkspace, allRecoveryWorkspace, sheets] =
+    await Promise.all([
     prisma.karigar.findFirst({
       where: { id: karigarId, organizationId: actor.organizationId },
       include: { capabilities: true },
@@ -386,7 +395,7 @@ export async function getKarigarProfileWorkspace(
       where: {
         organizationId: actor.organizationId,
         assignedKarigarId: karigarId,
-        order: { status: { not: "CANCELLED" } },
+        order: { status: { not: "CANCELLED" }, ...sheetWhere },
       },
       include: {
         order: {
@@ -422,7 +431,7 @@ export async function getKarigarProfileWorkspace(
         organizationId: actor.organizationId,
         karigarId,
         eligibilityStatus: { not: "VOIDED" },
-        order: { status: { not: "CANCELLED" } },
+        order: { status: { not: "CANCELLED" }, ...sheetWhere },
       },
       include: {
         order: {
@@ -444,7 +453,15 @@ export async function getKarigarProfileWorkspace(
       },
       orderBy: { businessDate: "desc" },
     }),
-    erpService.getKarigarRecoveryWorkspace(actor, { karigarId }),
+    erpService.getKarigarRecoveryWorkspace(actor, { karigarId, sheetId }),
+    sheetId && sheetId !== "ALL"
+      ? erpService.getKarigarRecoveryWorkspace(actor, { karigarId })
+      : Promise.resolve(null),
+    prisma.registerSheet.findMany({
+      where: { organizationId: actor.organizationId },
+      orderBy: { sheetNumber: "desc" },
+      select: { id: true, sheetNumber: true, title: true },
+    }),
   ]);
 
   if (!karigarRow) {
@@ -570,8 +587,11 @@ export async function getKarigarProfileWorkspace(
   }));
 
   const karigarSummaryFromRecovery = recoveryWorkspace.karigarSummaries?.[0];
+  const overallKarigarSummary =
+    allRecoveryWorkspace?.karigarSummaries?.[0] ?? karigarSummaryFromRecovery;
 
   return {
+    sheets,
     karigar: {
       id: karigarRow.id,
       karigarCode: karigarRow.karigarCode,
@@ -594,6 +614,8 @@ export async function getKarigarProfileWorkspace(
       currentCustodyWeight: currentCustodyWeight.toFixed(3),
       pendingRecoverableFine:
         karigarSummaryFromRecovery?.outstandingFine ?? "0.000",
+      overallPendingRecoverableFine:
+        overallKarigarSummary?.outstandingFine ?? "0.000",
       recoveredFineWeight:
         karigarSummaryFromRecovery?.recoveredFine ?? "0.000",
       writtenOffFineWeight:

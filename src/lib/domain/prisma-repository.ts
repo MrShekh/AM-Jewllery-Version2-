@@ -109,6 +109,7 @@ function mapOrder(row: {
   activeBillId: string | null;
   cancelledAt: Date | null;
   cancellationReason: string | null;
+  registerSheetId?: string | null;
   createdById: string;
   createdAt: Date;
   updatedAt: Date;

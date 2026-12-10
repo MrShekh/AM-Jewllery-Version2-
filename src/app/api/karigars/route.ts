@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
     const actor = await requireServerActor();
     const karigarId = req.nextUrl.searchParams.get("karigarId") || undefined;
     if (karigarId) {
-      const profile = await getKarigarProfileWorkspace(actor, karigarId);
+      const sheetId = req.nextUrl.searchParams.get("sheetId") || undefined;
+      const profile = await getKarigarProfileWorkspace(actor, karigarId, sheetId);
       return NextResponse.json({ ok: true, ...profile });
     }
     const search = req.nextUrl.searchParams.get("search") || undefined;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { erpService, ProcessType } from "@/lib/domain";
+import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,6 +11,7 @@ export async function GET(req: NextRequest) {
     const karigarId = sp.get("karigarId") || undefined;
     const processType = (sp.get("processType") as ProcessType) || undefined;
     const orderId = sp.get("orderId") || undefined;
+    const sheetId = sp.get("sheetId") || undefined;
     const fromDate = sp.get("fromDate") || undefined;
     const toDate = sp.get("toDate") || undefined;
     const settlementStatus =
@@ -19,18 +21,27 @@ export async function GET(req: NextRequest) {
         | "PARTIAL"
         | "SETTLED") || "ALL";
 
-    const data = await erpService.getKarigarRecoveryWorkspace(actor, {
-      karigarId,
-      processType,
-      orderId,
-      fromDate,
-      toDate,
-      settlementStatus,
-    });
+    const [data, sheets] = await Promise.all([
+      erpService.getKarigarRecoveryWorkspace(actor, {
+        karigarId,
+        processType,
+        orderId,
+        sheetId,
+        fromDate,
+        toDate,
+        settlementStatus,
+      }),
+      prisma.registerSheet.findMany({
+        where: { organizationId: actor.organizationId },
+        orderBy: { sheetNumber: "desc" },
+        select: { id: true, sheetNumber: true, title: true },
+      }),
+    ]);
 
     return NextResponse.json({
       ok: true,
       ...data,
+      sheets,
     });
   } catch (err) {
     return handleApiError(err);

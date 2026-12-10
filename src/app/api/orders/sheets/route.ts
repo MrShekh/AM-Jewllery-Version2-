@@ -11,18 +11,49 @@ export async function GET() {
     const sheets = await prisma.registerSheet.findMany({
       where: { organizationId: actor.organizationId },
       orderBy: { sheetNumber: "desc" },
+      include: {
+        orders: {
+          select: {
+            status: true,
+            initialIssuedMetalWeight: true,
+            totalRawLossWeight: true,
+          },
+        },
+      },
     });
     return NextResponse.json({
       ok: true,
-      sheets: sheets.map((s) => ({
-        id: s.id,
-        sheetNumber: s.sheetNumber,
-        title: s.title,
-        orderCount: s.orderCount,
-        totalIssuedWeight: Number(s.totalIssuedWeight).toFixed(3),
-        totalLossWeight: Number(s.totalLossWeight).toFixed(3),
-        closedAt: s.closedAt.toISOString(),
-      })),
+      sheets: sheets.map((s) => {
+        const liveOrderCount = s.orders.length;
+        const liveInProcessCount = s.orders.filter(
+          (o) =>
+            o.status === "CREATED" ||
+            o.status === "IN_PROCESS" ||
+            o.status === "DRAFT"
+        ).length;
+        const liveCompletedCount = s.orders.filter(
+          (o) => o.status === "COMPLETED"
+        ).length;
+        const liveIssued = s.orders.reduce(
+          (sum, o) => sum + Number(o.initialIssuedMetalWeight || 0),
+          0
+        );
+        const liveLoss = s.orders.reduce(
+          (sum, o) => sum + Number(o.totalRawLossWeight || 0),
+          0
+        );
+        return {
+          id: s.id,
+          sheetNumber: s.sheetNumber,
+          title: s.title,
+          orderCount: liveOrderCount,
+          inProcessCount: liveInProcessCount,
+          completedCount: liveCompletedCount,
+          totalIssuedWeight: liveIssued.toFixed(3),
+          totalLossWeight: liveLoss.toFixed(3),
+          closedAt: s.closedAt.toISOString(),
+        };
+      }),
     });
   } catch (err) {
     return handleApiError(err);
@@ -37,11 +68,12 @@ export async function POST(req: NextRequest) {
       typeof body.title === "string" ? body.title.trim() : "";
 
     const result = await prisma.$transaction(async (tx) => {
-      const completedOrders = await tx.order.findMany({
+      // Move ALL current active-sheet orders (ongoing, created, completed) into this named folder.
+      // registerSheetId is strictly organizational metadata — zero stock, custody, or ledger impact.
+      const activeOrders = await tx.order.findMany({
         where: {
           organizationId: actor.organizationId,
           registerSheetId: null,
-          status: "COMPLETED",
         },
         select: {
           id: true,
@@ -50,9 +82,9 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      if (completedOrders.length === 0) {
+      if (activeOrders.length === 0) {
         throw new ValidationError(
-          "No completed orders in the active sheet to save. Mark orders as Completed first; in-process orders stay on the active sheet."
+          "No orders in the active sheet to archive into a folder."
         );
       }
 
@@ -69,7 +101,7 @@ export async function POST(req: NextRequest) {
 
       let totalIssued = 0;
       let totalLoss = 0;
-      for (const o of completedOrders) {
+      for (const o of activeOrders) {
         totalIssued += Number(o.initialIssuedMetalWeight || 0);
         totalLoss += Number(o.totalRawLossWeight || 0);
       }
@@ -79,7 +111,7 @@ export async function POST(req: NextRequest) {
           organizationId: actor.organizationId,
           sheetNumber: nextNum,
           title,
-          orderCount: completedOrders.length,
+          orderCount: activeOrders.length,
           totalIssuedWeight: totalIssued.toFixed(6),
           totalLossWeight: totalLoss.toFixed(6),
           closedAt: now,
@@ -89,7 +121,7 @@ export async function POST(req: NextRequest) {
 
       await tx.order.updateMany({
         where: {
-          id: { in: completedOrders.map((o) => o.id) },
+          id: { in: activeOrders.map((o) => o.id) },
         },
         data: { registerSheetId: sheet.id },
       });

@@ -26,6 +26,7 @@ interface KarigarProfileResponse {
     totalFineLossWeight: string;
     currentCustodyWeight: string;
     pendingRecoverableFine: string;
+    overallPendingRecoverableFine?: string;
     recoveredFineWeight: string;
     writtenOffFineWeight: string;
     makingDeductedFineWeight: string;
@@ -89,6 +90,7 @@ interface KarigarProfileResponse {
       status: string;
     }>;
   };
+  sheets?: Array<{ id: string; sheetNumber: number; title: string }>;
   error?: string;
 }
 
@@ -99,6 +101,7 @@ export default function KarigarProfilePage() {
 
   const [actor, setActor] = useState<AppShellUser | null>(() => getCachedActor());
   const [profile, setProfile] = useState<KarigarProfileResponse | null>(null);
+  const [sheetFilter, setSheetFilter] = useState<string>("ALL");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -115,7 +118,11 @@ export default function KarigarProfilePage() {
       setActor(resolvedActor);
 
       const res = await fetch(
-        `/api/karigars?karigarId=${encodeURIComponent(karigarId)}`,
+        `/api/karigars?karigarId=${encodeURIComponent(karigarId)}${
+          sheetFilter !== "ALL"
+            ? `&sheetId=${encodeURIComponent(sheetFilter)}`
+            : ""
+        }`,
         { cache: "no-store" }
       );
       const data = (await res.json()) as KarigarProfileResponse;
@@ -131,7 +138,7 @@ export default function KarigarProfilePage() {
     } finally {
       setLoading(false);
     }
-  }, [karigarId, router]);
+  }, [karigarId, sheetFilter, router]);
 
   useEffect(() => {
     void loadProfile();
@@ -202,7 +209,26 @@ export default function KarigarProfilePage() {
           </div>
 
           {profile && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={sheetFilter}
+                onChange={(e) => setSheetFilter(e.target.value)}
+                className="px-2.5 py-1.5 border border-slate-300 rounded-xs bg-white font-medium"
+              >
+                <option value="ALL">All Folders / Sheets</option>
+                <option value="ACTIVE">Active Sheet (New Orders)</option>
+                {(profile.sheets || []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Folder: {s.title}
+                  </option>
+                ))}
+              </select>
+              {profile.summary.overallPendingRecoverableFine &&
+                sheetFilter !== "ALL" && (
+                  <span className="px-2 py-1 rounded bg-amber-50 border border-amber-200 text-amber-900 font-mono text-[11px]">
+                    Overall Due (All Folders): {profile.summary.overallPendingRecoverableFine}g
+                  </span>
+                )}
               <Link
                 href={`/recovery?karigarId=${profile.karigar.id}`}
                 className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-xs"

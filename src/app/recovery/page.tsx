@@ -170,6 +170,10 @@ function RecoveryContent() {
   // Filters
   const [karigarFilter, setKarigarFilter] = useState<string>(initialKarigarId);
   const [processFilter, setProcessFilter] = useState<string>("");
+  const [sheetFilter, setSheetFilter] = useState<string>("ALL");
+  const [sheets, setSheets] = useState<
+    Array<{ id: string; sheetNumber: number; title: string }>
+  >([]);
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
 
@@ -220,6 +224,7 @@ function RecoveryContent() {
       const qs = new URLSearchParams();
       if (karigarFilter) qs.set("karigarId", karigarFilter);
       if (processFilter) qs.set("processType", processFilter);
+      if (sheetFilter && sheetFilter !== "ALL") qs.set("sheetId", sheetFilter);
       if (fromDate) qs.set("fromDate", fromDate);
       if (toDate) qs.set("toDate", toDate);
 
@@ -233,6 +238,7 @@ function RecoveryContent() {
           settlements?: RecoverySettlementRow[];
           receipts?: RecoveryReceiptRow[];
           periodReconciliation?: PeriodReconciliation | null;
+          sheets?: Array<{ id: string; sheetNumber: number; title: string }>;
         }>(`/api/recovery?${qs.toString()}`, { force }),
         fetchCachedJson<{ ok?: boolean; purities?: PurityItem[] }>(
           "/api/purities",
@@ -254,6 +260,7 @@ function RecoveryContent() {
         setSettlements(recData.settlements || []);
         setReceipts(recData.receipts || []);
         setPeriodRecon(recData.periodReconciliation || null);
+        if (recData.sheets) setSheets(recData.sheets);
         if (!karigarFilter && summaries.length > 0) {
           const firstWithOutstanding =
             summaries.find((k) => Number(k.outstandingFine) > 0) ?? summaries[0];
@@ -264,7 +271,7 @@ function RecoveryContent() {
         setPurities(purData.purities || []);
       }
     },
-    [router, karigarFilter, processFilter, fromDate, toDate]
+    [router, karigarFilter, processFilter, sheetFilter, fromDate, toDate]
   );
 
   useEffect(() => {
@@ -722,6 +729,22 @@ function RecoveryContent() {
               {CANONICAL_PROCESS_SEQUENCE.map((pt) => (
                 <option key={pt} value={pt}>
                   {PROCESS_DISPLAY_LABELS[pt]}
+                </option>
+              ))}
+            </select>
+            <select
+              value={sheetFilter}
+              onChange={(e) => {
+                setSheetFilter(e.target.value);
+                setActiveRecovery(null);
+              }}
+              className="px-2.5 py-1.5 border border-slate-300 rounded-xs bg-white font-medium"
+            >
+              <option value="ALL">All Folders / Sheets</option>
+              <option value="ACTIVE">Active Sheet (New Orders)</option>
+              {sheets.map((s) => (
+                <option key={s.id} value={s.id}>
+                  Folder: {s.title}
                 </option>
               ))}
             </select>
