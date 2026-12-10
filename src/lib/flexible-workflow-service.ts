@@ -401,6 +401,13 @@ async function applyWeightIncreaseGain(
         karigarId: params.karigarId,
         idempotencyKey: `${params.idempotencyKey}_ret_jtx`,
       });
+      await tx.order.update({
+        where: { id: params.orderId },
+        data: {
+          totalRawLossWeight: { decrement: appliedPhys },
+          totalFineLossWeight: { decrement: appliedFine },
+        },
+      });
     }
   }
 }
@@ -439,7 +446,7 @@ export async function getOrderFlexibleWorkspace(
           },
           lossWriteOffs: {
             where: { status: "ACTIVE" },
-            select: { writtenOffFineWeight: true },
+            select: { writtenOffFineWeight: true, reason: true },
           },
           makingDeductions: {
             where: { status: "ACTIVE" },
@@ -482,6 +489,20 @@ export async function getOrderFlexibleWorkspace(
     (s, l) => roundInternal(s.add(l.rawMetalLossWeight)),
     ZERO
   );
+  const totalRetainedMetalReturned = order.processLossRecords.reduce((s, l) => {
+    const touch = new Decimal(l.touchSnapshot || order.touchSnapshot);
+    const retFine = l.lossWriteOffs
+      .filter(
+        (w) =>
+          w.reason.startsWith("KARIGAR_RETAINED_RETURN:") ||
+          w.reason.startsWith("LOCK_FITTING_RETURN:")
+      )
+      .reduce((ws, w) => roundInternal(ws.add(w.writtenOffFineWeight)), ZERO);
+    const retRaw = touch.gt(ZERO)
+      ? roundInternal(retFine.mul(100).div(touch))
+      : ZERO;
+    return roundInternal(s.add(retRaw));
+  }, ZERO);
 
   let currentOrderMetal = ZERO;
   if (order.finishedNetMetalWeight !== null) {
@@ -490,6 +511,7 @@ export async function getOrderFlexibleWorkspace(
     currentOrderMetal = roundInternal(
       new Decimal(order.initialIssuedMetalWeight)
         .sub(totalRecordedLoss)
+        .add(totalRetainedMetalReturned)
         .sub(totalExtraReturned)
     );
     if (currentOrderMetal.lt(ZERO)) currentOrderMetal = ZERO;
@@ -650,6 +672,12 @@ export async function giveForWork(
         },
         processLossRecords: {
           where: { eligibilityStatus: { not: "VOIDED" } },
+          include: {
+            lossWriteOffs: {
+              where: { status: "ACTIVE" },
+              select: { writtenOffFineWeight: true, reason: true },
+            },
+          },
         },
         stoneComponentEntries: true,
       },
@@ -690,6 +718,18 @@ export async function giveForWork(
       (s, l) => roundInternal(s.add(l.rawMetalLossWeight)),
       ZERO
     );
+    const totalRetainedRet = order.processLossRecords.reduce((s, l) => {
+      const t = new Decimal(l.touchSnapshot || order.touchSnapshot);
+      const retFine = l.lossWriteOffs
+        .filter(
+          (w) =>
+            w.reason.startsWith("KARIGAR_RETAINED_RETURN:") ||
+            w.reason.startsWith("LOCK_FITTING_RETURN:")
+        )
+        .reduce((ws, w) => roundInternal(ws.add(w.writtenOffFineWeight)), ZERO);
+      const retRaw = t.gt(ZERO) ? roundInternal(retFine.mul(100).div(t)) : ZERO;
+      return roundInternal(s.add(retRaw));
+    }, ZERO);
 
     const currentOrderMetal =
       order.finishedNetMetalWeight !== null
@@ -697,6 +737,7 @@ export async function giveForWork(
         : roundInternal(
             new Decimal(order.initialIssuedMetalWeight)
               .sub(totalLoss)
+              .add(totalRetainedRet)
               .sub(totalExtraRet)
           );
 
