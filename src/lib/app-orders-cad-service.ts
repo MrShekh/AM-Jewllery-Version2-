@@ -308,6 +308,7 @@ export async function reviewCustomerOrderRequest(
       | "ASK_DETAILS"
       | "DECLINE"
       | "MARK_READY"
+      | "REOPEN_APPROVED"
       | "MARK_DELIVERED"
       | "RESOLVE_CHANGE_REQUEST"
       | "CANCEL_ORDER";
@@ -357,6 +358,15 @@ export async function reviewCustomerOrderRequest(
     } else if (input.decision === "MARK_READY") {
       nextStatus = "READY";
       data.status = "READY";
+    } else if (input.decision === "REOPEN_APPROVED") {
+      if (reqRow.status !== "READY") {
+        throw new ValidationError("Only READY requests can be reopened to APPROVED");
+      }
+      nextStatus = "APPROVED";
+      data.status = "APPROVED";
+      data.approvedAt = reqRow.approvedAt ?? new Date();
+      data.approvedById = reqRow.approvedById ?? actor.userId;
+      if (note) data.managerVisibleNote = note;
     } else if (input.decision === "MARK_DELIVERED") {
       nextStatus = "DELIVERED";
       data.status = "DELIVERED";

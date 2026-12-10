@@ -384,6 +384,7 @@ export default function AppOrdersManagerPage() {
       | "ASK_DETAILS"
       | "DECLINE"
       | "MARK_READY"
+      | "REOPEN_APPROVED"
       | "MARK_DELIVERED"
       | "RESOLVE_CHANGE_REQUEST"
       | "CANCEL_ORDER"
@@ -1051,14 +1052,24 @@ export default function AppOrdersManagerPage() {
                         </button>
                       )}
                       {r.status === "READY" && (
-                        <button
-                          type="button"
-                          disabled={busyReqId === r.id}
-                          onClick={() => void reviewRequest(r.id, "MARK_DELIVERED")}
-                          className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded font-semibold cursor-pointer"
-                        >
-                          {busyReqId === r.id ? "Saving..." : "Mark Delivered"}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyReqId === r.id}
+                            onClick={() => void reviewRequest(r.id, "REOPEN_APPROVED")}
+                            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded font-semibold cursor-pointer"
+                          >
+                            {busyReqId === r.id ? "Saving..." : "Reopen to Approved"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyReqId === r.id}
+                            onClick={() => void reviewRequest(r.id, "MARK_DELIVERED")}
+                            className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded font-semibold cursor-pointer"
+                          >
+                            {busyReqId === r.id ? "Saving..." : "Mark Delivered"}
+                          </button>
+                        </>
                       )}
                       {(r.status === "APPROVED" ||
                         r.status === "READY" ||
