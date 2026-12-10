@@ -154,6 +154,12 @@ export default function OrderFlexibleWorkspacePage() {
   const [recvExtraRet, setRecvExtraRet] = useState("0");
   const [recvReason, setRecvReason] = useState("");
   const [recvNotes, setRecvNotes] = useState("");
+  const [weighIncreaseSource, setWeighIncreaseSource] = useState<
+    "KARIGAR_RETAINED_RETURN" | "FRESH_ADMIN_GOLD" | "CORRECTION"
+  >("KARIGAR_RETAINED_RETURN");
+  const [recvIncreaseSource, setRecvIncreaseSource] = useState<
+    "KARIGAR_RETAINED_RETURN" | "FRESH_ADMIN_GOLD" | "CORRECTION"
+  >("KARIGAR_RETAINED_RETURN");
 
   const loadData = useCallback(async () => {
     if (!orderId) return;
@@ -360,6 +366,64 @@ export default function OrderFlexibleWorkspacePage() {
                   </div>
                 </div>
               </div>
+
+              {/* Current Location & Status Banner */}
+              {openVisits.length > 0 ? (
+                <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-2">
+                  <div className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                    Currently Running Work ({openVisits.length})
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {openVisits.map((v) => (
+                      <div
+                        key={v.id}
+                        className="flex flex-wrap items-center gap-2 bg-white border border-amber-200 rounded px-3 py-1.5 text-xs"
+                      >
+                        <span className="font-bold text-slate-900">
+                          {v.processLabel}
+                        </span>
+                        <span className="text-slate-600">• {v.karigarName}</span>
+                        <span className="font-mono font-semibold text-blue-800">
+                          {v.lastWeighedMetalWeight}g metal
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
+                            v.heldByAdmin
+                              ? "bg-blue-50 text-blue-800 border-blue-300"
+                              : "bg-amber-100 text-amber-900 border-amber-300"
+                          }`}
+                        >
+                          {v.heldByAdmin ? "Held by Admin" : "With Karigar"}
+                        </span>
+                        {v.heldByAdmin && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() =>
+                              void submitAction(
+                                {
+                                  action: "RESUME_HELD_WORK",
+                                  processVisitId: v.id,
+                                },
+                                `Returned unfinished ${v.lastWeighedMetalWeight}g to ${v.karigarName}`
+                              )
+                            }
+                            className="px-2.5 py-0.5 bg-blue-700 hover:bg-blue-800 text-white rounded text-[11px] font-semibold cursor-pointer"
+                          >
+                            Give Back to Karigar
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-xs text-emerald-900 font-medium">
+                  No open karigar visit right now —{" "}
+                  <strong>{data.order.availableBagMetalWeight}g</strong> is with
+                  Admin/Bag, ready for the next process (or Repair / Completion).
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-wrap gap-2">
@@ -712,15 +776,30 @@ export default function OrderFlexibleWorkspacePage() {
                     </div>
                     <div>
                       <label className="block font-semibold mb-1">
-                        Reason if Weight Increased
+                        If Weight Increased (Source)
                       </label>
-                      <input
-                        type="text"
-                        value={weighIncreaseReason}
-                        onChange={(e) => setWeighIncreaseReason(e.target.value)}
-                        placeholder="Optional unless weight went up"
+                      <select
+                        value={weighIncreaseSource}
+                        onChange={(e) =>
+                          setWeighIncreaseSource(
+                            e.target.value as
+                              | "KARIGAR_RETAINED_RETURN"
+                              | "FRESH_ADMIN_GOLD"
+                              | "CORRECTION"
+                          )
+                        }
                         className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"
-                      />
+                      >
+                        <option value="KARIGAR_RETAINED_RETURN">
+                          Karigar Own / Retained Gold (Reduce Loss)
+                        </option>
+                        <option value="FRESH_ADMIN_GOLD">
+                          Fresh Gold from Admin Stock
+                        </option>
+                        <option value="CORRECTION">
+                          Weighing Correction
+                        </option>
+                      </select>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -743,6 +822,7 @@ export default function OrderFlexibleWorkspacePage() {
                             currentMetalWeight: weighMetal,
                             extraMetalReturnedWeight: weighExtraRet || 0,
                             heldByAdminAfterWeigh: weighHoldAdmin,
+                            weightIncreaseSource: weighIncreaseSource,
                             weightIncreaseReason: weighIncreaseReason || undefined,
                             notes: weighNotes,
                           },
@@ -813,6 +893,33 @@ export default function OrderFlexibleWorkspacePage() {
                         className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono bg-white"
                       />
                     </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        If Weight Increased (Source)
+                      </label>
+                      <select
+                        value={recvIncreaseSource}
+                        onChange={(e) =>
+                          setRecvIncreaseSource(
+                            e.target.value as
+                              | "KARIGAR_RETAINED_RETURN"
+                              | "FRESH_ADMIN_GOLD"
+                              | "CORRECTION"
+                          )
+                        }
+                        className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"
+                      >
+                        <option value="KARIGAR_RETAINED_RETURN">
+                          Karigar Own / Retained Gold (Reduce Loss)
+                        </option>
+                        <option value="FRESH_ADMIN_GOLD">
+                          Fresh Gold from Admin Stock
+                        </option>
+                        <option value="CORRECTION">
+                          Weighing Correction
+                        </option>
+                      </select>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -825,6 +932,7 @@ export default function OrderFlexibleWorkspacePage() {
                           returnedMetalWeight: recvMetal,
                           returnedStoneWeight: recvStone || 0,
                           extraMetalReturnedWeight: recvExtraRet || 0,
+                          weightIncreaseSource: recvIncreaseSource,
                           weightIncreaseReason: recvReason || undefined,
                           notes: recvNotes,
                         },

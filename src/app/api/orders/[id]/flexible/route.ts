@@ -6,6 +6,7 @@ import {
   getOrderFlexibleWorkspace,
   giveForWork,
   receiveWork,
+  resumeHeldWork,
   updateStonesOnVisit,
   weighCurrentWork,
 } from "@/lib/flexible-workflow-service";
@@ -55,12 +56,30 @@ export async function POST(
       return NextResponse.json(res);
     }
 
+    if (action === "RESUME_HELD_WORK") {
+      const res = await resumeHeldWork(actor, {
+        processVisitId: String(body.processVisitId || ""),
+        businessDate: body.businessDate,
+        idempotencyKey: body.idempotencyKey,
+      });
+      return NextResponse.json(res);
+    }
+
     if (action === "ADD_GOLD") {
       const res = await addGoldToVisit(actor, {
         processVisitId: String(body.processVisitId || ""),
         addedGoldWeight: body.addedGoldWeight,
         businessDate: body.businessDate,
         notes: body.notes,
+        idempotencyKey: body.idempotencyKey,
+      });
+      return NextResponse.json(res);
+    }
+
+    if (action === "RESUME_HELD_WORK") {
+      const res = await resumeHeldWork(actor, {
+        processVisitId: String(body.processVisitId || ""),
+        businessDate: body.businessDate,
         idempotencyKey: body.idempotencyKey,
       });
       return NextResponse.json(res);
@@ -78,6 +97,15 @@ export async function POST(
       return NextResponse.json(res);
     }
 
+    if (action === "RESUME_HELD_WORK") {
+      const res = await resumeHeldWork(actor, {
+        processVisitId: String(body.processVisitId || ""),
+        businessDate: body.businessDate,
+        idempotencyKey: body.idempotencyKey,
+      });
+      return NextResponse.json(res);
+    }
+
     if (action === "WEIGH_CURRENT_WORK") {
       const res = await weighCurrentWork(actor, {
         processVisitId: String(body.processVisitId || ""),
@@ -85,9 +113,19 @@ export async function POST(
         currentStoneWeight: body.currentStoneWeight,
         extraMetalReturnedWeight: body.extraMetalReturnedWeight,
         heldByAdminAfterWeigh: Boolean(body.heldByAdminAfterWeigh),
+        weightIncreaseSource: body.weightIncreaseSource,
         weightIncreaseReason: body.weightIncreaseReason,
         businessDate: body.businessDate,
         notes: body.notes,
+        idempotencyKey: body.idempotencyKey,
+      });
+      return NextResponse.json(res);
+    }
+
+    if (action === "RESUME_HELD_WORK") {
+      const res = await resumeHeldWork(actor, {
+        processVisitId: String(body.processVisitId || ""),
+        businessDate: body.businessDate,
         idempotencyKey: body.idempotencyKey,
       });
       return NextResponse.json(res);
@@ -99,9 +137,19 @@ export async function POST(
         returnedMetalWeight: body.returnedMetalWeight,
         returnedStoneWeight: body.returnedStoneWeight,
         extraMetalReturnedWeight: body.extraMetalReturnedWeight,
+        weightIncreaseSource: body.weightIncreaseSource,
         weightIncreaseReason: body.weightIncreaseReason,
         businessDate: body.businessDate,
         notes: body.notes,
+        idempotencyKey: body.idempotencyKey,
+      });
+      return NextResponse.json(res);
+    }
+
+    if (action === "RESUME_HELD_WORK") {
+      const res = await resumeHeldWork(actor, {
+        processVisitId: String(body.processVisitId || ""),
+        businessDate: body.businessDate,
         idempotencyKey: body.idempotencyKey,
       });
       return NextResponse.json(res);

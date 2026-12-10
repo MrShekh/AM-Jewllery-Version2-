@@ -202,8 +202,14 @@ function RecoveryContent() {
   const [weighCurrentMetal, setWeighCurrentMetal] = useState<string>("");
   const [weighExtraReturned, setWeighExtraReturned] = useState<string>("0");
   const [weighHoldWithAdmin, setWeighHoldWithAdmin] = useState<boolean>(false);
+  const [weighIncreaseSource, setWeighIncreaseSource] = useState<
+    "KARIGAR_RETAINED_RETURN" | "FRESH_ADMIN_GOLD" | "CORRECTION"
+  >("KARIGAR_RETAINED_RETURN");
   const [weighIncreaseReason, setWeighIncreaseReason] = useState<string>("");
   const [weighSubmitting, setWeighSubmitting] = useState<boolean>(false);
+  const [bulkWeighInputs, setBulkWeighInputs] = useState<Record<string, string>>({});
+  const [bulkHoldMap, setBulkHoldMap] = useState<Record<string, boolean>>({});
+  const [bulkWeighSubmitting, setBulkWeighSubmitting] = useState<boolean>(false);
   const [purities, setPurities] = useState<PurityItem[]>(
     () => getCachedJson<{ purities: PurityItem[] }>("/api/purities")?.purities || []
   );
@@ -286,9 +292,10 @@ function RecoveryContent() {
           { ttlMs: 300_000 }
         ),
         fetch(
-          `/api/recovery/flexible${
-            karigarFilter ? `?karigarId=${encodeURIComponent(karigarFilter)}` : ""
-          }`,
+          `/api/recovery/flexible?${new URLSearchParams({
+            ...(karigarFilter ? { karigarId: karigarFilter } : {}),
+            ...(sheetFilter && sheetFilter !== "ALL" ? { sheetId: sheetFilter } : {}),
+          }).toString()}`,
           { cache: "no-store" }
         ).then((r) => r.json()).catch(() => ({ ok: false })),
       ]);
@@ -1434,9 +1441,57 @@ function RecoveryContent() {
                 Running Orders &amp; Repairs Needing Current Weighing ({runningVisits.length})
               </h3>
               <p className="text-[11px] text-slate-600">
-                Weigh an unfinished bag or repair mid-work to record its current loss immediately for recovery, without waiting for bag completion.
+                Works for ALL processes (Filing, Free Polish, Setting, Noksi, Final Polish, Repairing). Enter current weights for 1 or multiple bags to record losses now without completing the bags.
               </p>
             </div>
+            {Object.values(bulkWeighInputs).some((v) => v.trim() !== "") && (
+              <button
+                type="button"
+                disabled={bulkWeighSubmitting}
+                onClick={async () => {
+                  const items = runningVisits
+                    .map((rv) => {
+                      const rowKey = rv.processVisitId || rv.orderProcessId;
+                      const val = (bulkWeighInputs[rowKey] || "").trim();
+                      if (!val) return null;
+                      return {
+                        processVisitId: rv.processVisitId,
+                        orderProcessId: rv.orderProcessId,
+                        currentMetalWeight: val,
+                        heldByAdminAfterWeigh: Boolean(bulkHoldMap[rowKey]),
+                      };
+                    })
+                    .filter(Boolean);
+                  if (items.length === 0) return;
+                  setBulkWeighSubmitting(true);
+                  setError(null);
+                  try {
+                    const res = await fetch("/api/recovery/flexible", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "BATCH_WEIGH", items }),
+                    });
+                    const j = await res.json();
+                    if (!res.ok || !j.ok) {
+                      setError(j.error || "Batch weighing failed");
+                    } else {
+                      setBulkWeighInputs({});
+                      setSuccess(`Recorded weighing & losses for ${j.count} running order(s). Ready to recover below!`);
+                      await loadWorkspace(true);
+                    }
+                  } finally {
+                    setBulkWeighSubmitting(false);
+                  }
+                }}
+                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {bulkWeighSubmitting
+                  ? "Saving Batch..."
+                  : `Save All Entered Weighings (${
+                      Object.values(bulkWeighInputs).filter((v) => v.trim() !== "").length
+                    })`}
+              </button>
+            )}
           </div>
 
           {runningVisits.length === 0 ? (
@@ -1451,8 +1506,10 @@ function RecoveryContent() {
                     <th className="p-2 text-left">Bag / Order</th>
                     <th className="p-2 text-left">Process</th>
                     <th className="p-2 text-left">Karigar</th>
-                    <th className="p-2 text-right">Prev. Weighed (g)</th>
-                    <th className="p-2 text-right">Extra Gold Added (g)</th>
+                    <th className="p-2 text-right">Prev. Weight (g)</th>
+                    <th className="p-2 text-right">Extra Gold (g)</th>
+                    <th className="p-2 text-left">Quick Weigh (g)</th>
+                    <th className="p-2 text-left">After Weigh</th>
                     <th className="p-2 text-left">Status</th>
                     <th className="p-2 text-right">Action</th>
                   </tr>
@@ -1461,13 +1518,21 @@ function RecoveryContent() {
                   {runningVisits.map((rv) => {
                     const rowKey = rv.processVisitId || rv.orderProcessId;
                     const isOpen = weighVisitId === rowKey;
+                    const bulkVal = bulkWeighInputs[rowKey] || "";
+                    const expectedBulk =
+                      Number(rv.previousWeighedMetalWeight) +
+                      Number(rv.extraGoldAddedWeight);
+                    const bulkLossPreview =
+                      bulkVal.trim() !== ""
+                        ? expectedBulk - Number(bulkVal)
+                        : null;
                     const expected =
                       Number(rv.previousWeighedMetalWeight) +
                       Number(rv.extraGoldAddedWeight) -
                       Number(weighExtraReturned || 0);
                     const previewLoss =
                       isOpen && weighCurrentMetal !== ""
-                        ? Math.max(0, expected - Number(weighCurrentMetal || 0))
+                        ? expected - Number(weighCurrentMetal || 0)
                         : null;
                     return (
                       <React.Fragment key={rowKey}>
@@ -1490,11 +1555,87 @@ function RecoveryContent() {
                             {rv.extraGoldAddedWeight}g
                           </td>
                           <td className="p-2">
-                            <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800 border border-amber-300">
-                              {rv.heldByAdmin ? "Held by Admin" : "Needs Weighing"}
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                step="0.001"
+                                value={bulkVal}
+                                onChange={(e) =>
+                                  setBulkWeighInputs((prev) => ({
+                                    ...prev,
+                                    [rowKey]: e.target.value,
+                                  }))
+                                }
+                                placeholder="e.g. 4.000"
+                                className="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs font-mono bg-white"
+                              />
+                              {bulkLossPreview !== null && (
+                                <span
+                                  className={`text-[10px] font-mono font-bold ${
+                                    bulkLossPreview >= 0
+                                      ? "text-red-700"
+                                      : "text-blue-700"
+                                  }`}
+                                >
+                                  {bulkLossPreview >= 0
+                                    ? `-${bulkLossPreview.toFixed(3)}g loss`
+                                    : `+${Math.abs(bulkLossPreview).toFixed(3)}g gain`}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-2">
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(bulkHoldMap[rowKey])}
+                                onChange={(e) =>
+                                  setBulkHoldMap((prev) => ({
+                                    ...prev,
+                                    [rowKey]: e.target.checked,
+                                  }))
+                                }
+                              />
+                              Hold Admin
+                            </label>
+                          </td>
+                          <td className="p-2">
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
+                                rv.heldByAdmin
+                                  ? "bg-blue-50 text-blue-800 border-blue-300"
+                                  : "bg-amber-100 text-amber-800 border-amber-300"
+                              }`}
+                            >
+                              {rv.heldByAdmin ? "Held by Admin" : "With Karigar"}
                             </span>
                           </td>
-                          <td className="p-2 text-right">
+                          <td className="p-2 text-right space-x-1">
+                            {rv.heldByAdmin && rv.processVisitId && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await fetch("/api/recovery/flexible", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({
+                                      action: "RESUME_HELD_WORK",
+                                      processVisitId: rv.processVisitId,
+                                    }),
+                                  });
+                                  const j = await res.json();
+                                  if (!res.ok || !j.ok) {
+                                    setError(j.error || "Failed to return order to karigar");
+                                  } else {
+                                    setSuccess(`Returned Bag #${rv.bagNumber} (${j.resumedWeight}g) to ${rv.karigarName} to continue.`);
+                                    await loadWorkspace(true);
+                                  }
+                                }}
+                                className="px-2 py-1 bg-blue-700 text-white rounded text-[11px] font-semibold cursor-pointer hover:bg-blue-800"
+                              >
+                                Give Back
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -1510,14 +1651,14 @@ function RecoveryContent() {
                               }}
                               className="px-2.5 py-1 bg-slate-900 text-white rounded text-[11px] font-semibold cursor-pointer hover:bg-slate-800"
                             >
-                              {isOpen ? "Close" : "Weigh Now"}
+                              {isOpen ? "Close" : "Options"}
                             </button>
                           </td>
                         </tr>
                         {isOpen && (
                           <tr className="bg-amber-50/60 border-b border-amber-200">
-                            <td colSpan={7} className="p-3">
-                              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+                            <td colSpan={9} className="p-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
                                 <div>
                                   <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
                                     Current Metal Weight (g)
@@ -1545,14 +1686,45 @@ function RecoveryContent() {
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                                    Newly Recorded Loss
+                                    Loss / Gain Preview
                                   </label>
                                   <div className="border border-amber-300 bg-white rounded px-2 py-1 text-xs font-mono font-bold text-amber-900">
                                     {previewLoss !== null
-                                      ? `${previewLoss.toFixed(3)} g`
+                                      ? previewLoss >= 0
+                                        ? `Loss: ${previewLoss.toFixed(3)} g`
+                                        : `Gain: +${Math.abs(previewLoss).toFixed(3)} g`
                                       : "Enter weight"}
                                   </div>
                                 </div>
+                                {previewLoss !== null && previewLoss < -0.001 && (
+                                  <div>
+                                    <label className="block text-[10px] font-bold text-blue-800 uppercase mb-1">
+                                      Weight Gain Source
+                                    </label>
+                                    <select
+                                      value={weighIncreaseSource}
+                                      onChange={(e) =>
+                                        setWeighIncreaseSource(
+                                          e.target.value as
+                                            | "KARIGAR_RETAINED_RETURN"
+                                            | "FRESH_ADMIN_GOLD"
+                                            | "CORRECTION"
+                                        )
+                                      }
+                                      className="w-full border border-blue-300 rounded px-2 py-1 text-xs bg-white"
+                                    >
+                                      <option value="KARIGAR_RETAINED_RETURN">
+                                        Karigar Own / Retained Gold (Reduce Loss)
+                                      </option>
+                                      <option value="FRESH_ADMIN_GOLD">
+                                        Fresh Gold from Admin Stock
+                                      </option>
+                                      <option value="CORRECTION">
+                                        Weighing Correction
+                                      </option>
+                                    </select>
+                                  </div>
+                                )}
                                 <div className="flex items-center gap-1.5 pb-1">
                                   <input
                                     id={`hold_${rowKey}`}
@@ -1585,6 +1757,10 @@ function RecoveryContent() {
                                             currentMetalWeight: weighCurrentMetal,
                                             extraMetalReturnedWeight: weighExtraReturned || 0,
                                             heldByAdminAfterWeigh: weighHoldWithAdmin,
+                                            weightIncreaseSource:
+                                              previewLoss !== null && previewLoss < -0.001
+                                                ? weighIncreaseSource
+                                                : undefined,
                                             weightIncreaseReason:
                                               weighIncreaseReason || undefined,
                                           }),
@@ -1602,7 +1778,7 @@ function RecoveryContent() {
                                     }}
                                     className="px-3 py-1.5 bg-emerald-700 text-white rounded text-xs font-bold cursor-pointer hover:bg-emerald-800 disabled:opacity-50"
                                   >
-                                    {weighSubmitting ? "Saving..." : "Record Loss & Continue"}
+                                    {weighSubmitting ? "Saving..." : "Record Weighing"}
                                   </button>
                                 </div>
                               </div>

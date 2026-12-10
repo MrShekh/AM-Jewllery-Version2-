@@ -28,6 +28,75 @@ function newId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
 }
 
+export type WeightIncreaseSource =
+  | "KARIGAR_RETAINED_RETURN"
+  | "FRESH_ADMIN_GOLD"
+  | "CORRECTION";
+
+let ensureFlexSchemaPromise: Promise<void> | null = null;
+
+/**
+ * Idempotently ensures new flexible workflow columns/tables exist in PostgreSQL
+ * even before `prisma db push` is run manually on production.
+ */
+async function ensureFlexibleWorkflowSchema(): Promise<void> {
+  if (!ensureFlexSchemaPromise) {
+    ensureFlexSchemaPromise = (async () => {
+      await prisma.$executeRawUnsafe(`
+        DO $$ BEGIN
+          ALTER TYPE "ProcessType" ADD VALUE IF NOT EXISTS 'REPAIRING';
+        EXCEPTION WHEN duplicate_object THEN NULL;
+        END $$;
+      `);
+      await prisma.$executeRawUnsafe(`
+        DROP INDEX IF EXISTS "OrderProcess_orderId_processType_key";
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "OrderProcess_orderId_processType_idx"
+        ON "OrderProcess"("orderId", "processType");
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "ProcessVisit"
+        ADD COLUMN IF NOT EXISTS "lastWeighedMetalWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS "extraGoldAddedWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS "isPieceSplit" BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "heldByAdmin" BOOLEAN NOT NULL DEFAULT false;
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "ProcessCheckpoint" (
+          "id" TEXT NOT NULL,
+          "organizationId" TEXT NOT NULL,
+          "orderId" TEXT NOT NULL,
+          "orderProcessId" TEXT NOT NULL,
+          "processVisitId" TEXT NOT NULL,
+          "karigarId" TEXT NOT NULL,
+          "businessDate" TIMESTAMP(3) NOT NULL,
+          "previousMetalWeight" DECIMAL(18,6) NOT NULL,
+          "extraGoldAddedWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
+          "extraMetalReturnedWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
+          "weighedMetalWeight" DECIMAL(18,6) NOT NULL,
+          "weighedStoneWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
+          "newlyRecordedLossWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
+          "heldByAdminAfterWeigh" BOOLEAN NOT NULL DEFAULT false,
+          "notes" TEXT,
+          "idempotencyKey" TEXT NOT NULL,
+          "createdById" TEXT NOT NULL,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "ProcessCheckpoint_pkey" PRIMARY KEY ("id")
+        );
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE UNIQUE INDEX IF NOT EXISTS "ProcessCheckpoint_idempotencyKey_key"
+        ON "ProcessCheckpoint"("idempotencyKey");
+      `);
+    })().catch((err) => {
+      ensureFlexSchemaPromise = null;
+      throw err;
+    });
+  }
+  return ensureFlexSchemaPromise;
+}
+
 type TxClient = Prisma.TransactionClient;
 
 async function ensureAccount(
@@ -189,10 +258,158 @@ function assertStaff(actor: ActorContext) {
   }
 }
 
+async function applyWeightIncreaseGain(
+  tx: TxClient,
+  params: {
+    organizationId: string;
+    actorId: string;
+    orderId: string;
+    bagNumber: string;
+    orderProcessId: string;
+    processVisitId: string;
+    karigarId: string;
+    purityId: string;
+    purityCode: string;
+    purityLabel: string;
+    touch: Decimal;
+    gainMetal: Decimal;
+    destAccountId: string;
+    businessDate: Date;
+    source: WeightIncreaseSource;
+    reasonText: string;
+    idempotencyKey: string;
+  }
+) {
+  const gainFine = calculateFineEquivalent(params.gainMetal, params.touch);
+  if (params.source === "FRESH_ADMIN_GOLD") {
+    const adminPoolAcct = await ensureAccount(
+      tx,
+      params.organizationId,
+      `ADMIN_POOL_${params.purityCode}`,
+      `Admin Stock Pool - ${params.purityLabel}`,
+      "ADMIN_KARAT_POOL",
+      params.purityId,
+      null
+    );
+    await postJournal(tx, {
+      organizationId: params.organizationId,
+      actorId: params.actorId,
+      transactionType: "ORDER_METAL_ISSUE",
+      businessDate: params.businessDate,
+      purityId: params.purityId,
+      touchPercent: params.touch,
+      physicalWeight: params.gainMetal,
+      fineEquivalentWeight: gainFine,
+      sourceAccountId: adminPoolAcct.id,
+      destinationAccountId: params.destAccountId,
+      sourceReference: `BAG-${params.bagNumber}-GAIN-ADMIN`,
+      reason: `Fresh Admin gold (+${params.gainMetal.toFixed(3)}g) added to Bag #${params.bagNumber}: ${params.reasonText}`,
+      orderId: params.orderId,
+      orderProcessId: params.orderProcessId,
+      processVisitId: params.processVisitId,
+      karigarId: params.karigarId,
+      idempotencyKey: `${params.idempotencyKey}_gain_admin`,
+    });
+    await tx.order.update({
+      where: { id: params.orderId },
+      data: {
+        initialIssuedMetalWeight: { increment: params.gainMetal },
+      },
+    });
+    return;
+  }
+
+  if (params.source === "KARIGAR_RETAINED_RETURN") {
+    // Reduce karigar's unrecovered ELIGIBLE losses (this order first, then karigar's other open losses)
+    const losses = await tx.processLossRecord.findMany({
+      where: {
+        organizationId: params.organizationId,
+        karigarId: params.karigarId,
+        eligibilityStatus: "ELIGIBLE",
+      },
+      include: {
+        recoveryAllocations: { where: { status: "ACTIVE" }, select: { allocatedFineWeight: true } },
+        lossWriteOffs: { where: { status: "ACTIVE" }, select: { writtenOffFineWeight: true } },
+        makingDeductions: { where: { status: "ACTIVE" }, select: { deductedFineWeight: true } },
+      },
+      orderBy: [{ businessDate: "asc" }],
+    });
+    // Prefer losses on this bag first
+    losses.sort((a, b) => {
+      if (a.orderId === params.orderId && b.orderId !== params.orderId) return -1;
+      if (b.orderId === params.orderId && a.orderId !== params.orderId) return 1;
+      return 0;
+    });
+
+    let remFine = gainFine;
+    let idx = 0;
+    for (const lr of losses) {
+      if (remFine.lte(ZERO)) break;
+      const rec = lr.recoveryAllocations.reduce((s, x) => roundInternal(s.add(x.allocatedFineWeight)), ZERO);
+      const wo = lr.lossWriteOffs.reduce((s, x) => roundInternal(s.add(x.writtenOffFineWeight)), ZERO);
+      const mk = lr.makingDeductions.reduce((s, x) => roundInternal(s.add(x.deductedFineWeight)), ZERO);
+      const avail = roundInternal(new Decimal(lr.fineEquivalentLossWeight).sub(rec).sub(wo).sub(mk));
+      if (avail.lte(ZERO)) continue;
+      const applyF = remFine.lt(avail) ? remFine : avail;
+      await tx.lossWriteOff.create({
+        data: {
+          id: newId("lwo"),
+          organizationId: params.organizationId,
+          processLossRecordId: lr.id,
+          karigarId: params.karigarId,
+          writtenOffFineWeight: applyF,
+          businessDate: params.businessDate,
+          reason: `KARIGAR_RETAINED_RETURN: +${params.gainMetal.toFixed(3)}g returned into Bag #${params.bagNumber} (${params.reasonText})`,
+          status: "ACTIVE",
+          idempotencyKey: `${params.idempotencyKey}_ret_wo_${idx++}`,
+          createdById: params.actorId,
+        },
+      });
+      remFine = roundInternal(remFine.sub(applyF));
+    }
+
+    const appliedFine = roundInternal(gainFine.sub(remFine));
+    if (appliedFine.gt(ZERO)) {
+      const lossPoolAcct = await ensureAccount(
+        tx,
+        params.organizationId,
+        `PROCESS_LOSS_${params.purityCode}`,
+        `Process Loss Account - ${params.purityLabel}`,
+        "PROCESS_LOSS",
+        params.purityId,
+        null
+      );
+      const appliedPhys = params.touch.gt(ZERO)
+        ? roundInternal(appliedFine.mul(100).div(params.touch))
+        : params.gainMetal;
+      await postJournal(tx, {
+        organizationId: params.organizationId,
+        actorId: params.actorId,
+        transactionType: "PROCESS_CUSTODY_TRANSFER",
+        businessDate: params.businessDate,
+        purityId: params.purityId,
+        touchPercent: params.touch,
+        physicalWeight: appliedPhys,
+        fineEquivalentWeight: appliedFine,
+        sourceAccountId: lossPoolAcct.id,
+        destinationAccountId: params.destAccountId,
+        sourceReference: `BAG-${params.bagNumber}-RETAINED-RET`,
+        reason: `Karigar put back ${appliedPhys.toFixed(3)}g retained metal into Bag #${params.bagNumber}`,
+        orderId: params.orderId,
+        orderProcessId: params.orderProcessId,
+        processVisitId: params.processVisitId,
+        karigarId: params.karigarId,
+        idempotencyKey: `${params.idempotencyKey}_ret_jtx`,
+      });
+    }
+  }
+}
+
 export async function getOrderFlexibleWorkspace(
   organizationId: string,
   orderId: string
 ) {
+  await ensureFlexibleWorkflowSchema();
   const order = await prisma.order.findFirst({
     where: { id: orderId, organizationId },
     include: {
@@ -417,6 +634,7 @@ export async function giveForWork(
   }
 ) {
   assertStaff(actor);
+  await ensureFlexibleWorkflowSchema();
   const processType = assertProcessType(input.processType);
   const businessDate = parseBusinessDate(input.businessDate);
   const idemp = input.idempotencyKey || newId("gfw");
@@ -725,6 +943,7 @@ export async function addGoldToVisit(
   }
 ) {
   assertStaff(actor);
+  await ensureFlexibleWorkflowSchema();
   const added = roundInternal(input.addedGoldWeight);
   if (added.lte(ZERO)) {
     throw new ValidationError("Added gold weight must be greater than 0g");
@@ -875,6 +1094,7 @@ export async function updateStonesOnVisit(
   }
 ) {
   assertStaff(actor);
+  await ensureFlexibleWorkflowSchema();
   const weight = roundInternal(input.weightGrams);
   if (weight.lte(ZERO)) {
     throw new ValidationError("Stone weight must be greater than 0g");
@@ -957,6 +1177,7 @@ export async function weighCurrentWork(
     currentStoneWeight?: DecimalInput;
     extraMetalReturnedWeight?: DecimalInput;
     heldByAdminAfterWeigh?: boolean;
+    weightIncreaseSource?: WeightIncreaseSource;
     weightIncreaseReason?: string;
     businessDate?: string | Date;
     notes?: string;
@@ -964,6 +1185,7 @@ export async function weighCurrentWork(
   }
 ) {
   assertStaff(actor);
+  await ensureFlexibleWorkflowSchema();
   const currentMetal = roundInternal(input.currentMetalWeight);
   const extraReturned = roundInternal(input.extraMetalReturnedWeight ?? 0);
   if (currentMetal.lt(ZERO) || extraReturned.lt(ZERO)) {
@@ -1043,14 +1265,17 @@ export async function weighCurrentWork(
       prevMetal.add(addedGold).sub(extraReturned)
     );
 
-    if (currentMetal.gt(expectedMetal.add(new Decimal("0.001")))) {
-      if (!input.weightIncreaseReason?.trim()) {
+    const weightGain = currentMetal.gt(expectedMetal.add(new Decimal("0.001")))
+      ? roundInternal(currentMetal.sub(expectedMetal))
+      : ZERO;
+    if (weightGain.gt(ZERO)) {
+      if (!input.weightIncreaseSource && !input.weightIncreaseReason?.trim()) {
         throw new ValidationError(
           `Measured metal (${currentMetal.toFixed(
             3
           )}g) is higher than expected (${expectedMetal.toFixed(
             3
-          )}g). Specify weightIncreaseReason (e.g. added metal, stone, previously retained metal, or weighing correction).`
+          )}g). Choose a Weight Increase Source (Karigar Retained Return, Fresh Admin Gold, or Weighing Correction).`
         );
       }
     }
@@ -1086,6 +1311,50 @@ export async function weighCurrentWork(
 
     let lossRecordId: string | null = null;
     let lossJtxId: string | null = null;
+
+    if (weightGain.gt(ZERO) && input.weightIncreaseSource) {
+      await applyWeightIncreaseGain(tx, {
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        orderId: visit.order.id,
+        bagNumber: visit.order.bagNumber,
+        orderProcessId: visit.orderProcessId,
+        processVisitId: visit.id,
+        karigarId: visit.karigarId,
+        purityId: visit.order.purity.id,
+        purityCode: visit.order.purity.code,
+        purityLabel: visit.order.purity.displayLabel,
+        touch,
+        gainMetal: weightGain,
+        destAccountId: (visit.heldByAdmin ? holdAcct : karigarAcct).id,
+        businessDate,
+        source: input.weightIncreaseSource,
+        reasonText: input.weightIncreaseReason?.trim() || input.weightIncreaseSource,
+        idempotencyKey: idemp,
+      });
+    }
+
+    if (weightGain.gt(ZERO) && input.weightIncreaseSource) {
+      await applyWeightIncreaseGain(tx, {
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        orderId: visit.order.id,
+        bagNumber: visit.order.bagNumber,
+        orderProcessId: visit.orderProcessId,
+        processVisitId: visit.id,
+        karigarId: visit.karigarId,
+        purityId: visit.order.purity.id,
+        purityCode: visit.order.purity.code,
+        purityLabel: visit.order.purity.displayLabel,
+        touch,
+        gainMetal: weightGain,
+        destAccountId: (visit.heldByAdmin ? holdAcct : karigarAcct).id,
+        businessDate,
+        source: input.weightIncreaseSource,
+        reasonText: input.weightIncreaseReason?.trim() || input.weightIncreaseSource,
+        idempotencyKey: idemp,
+      });
+    }
 
     if (newlyRecordedLoss.gt(ZERO)) {
       const lossPoolAcct = await ensureAccount(
@@ -1311,6 +1580,7 @@ export async function receiveWork(
     returnedMetalWeight: DecimalInput;
     returnedStoneWeight?: DecimalInput;
     extraMetalReturnedWeight?: DecimalInput;
+    weightIncreaseSource?: WeightIncreaseSource;
     weightIncreaseReason?: string;
     businessDate?: string | Date;
     notes?: string;
@@ -1318,6 +1588,7 @@ export async function receiveWork(
   }
 ) {
   assertStaff(actor);
+  await ensureFlexibleWorkflowSchema();
   const returnedMetal = roundInternal(input.returnedMetalWeight);
   const extraReturned = roundInternal(input.extraMetalReturnedWeight ?? 0);
   if (returnedMetal.lt(ZERO) || extraReturned.lt(ZERO)) {
@@ -1346,14 +1617,17 @@ export async function receiveWork(
       prevMetal.add(addedGold).sub(extraReturned)
     );
 
-    if (returnedMetal.gt(expectedMetal.add(new Decimal("0.001")))) {
-      if (!input.weightIncreaseReason?.trim()) {
+    const weightGain = returnedMetal.gt(expectedMetal.add(new Decimal("0.001")))
+      ? roundInternal(returnedMetal.sub(expectedMetal))
+      : ZERO;
+    if (weightGain.gt(ZERO)) {
+      if (!input.weightIncreaseSource && !input.weightIncreaseReason?.trim()) {
         throw new ValidationError(
           `Returned metal (${returnedMetal.toFixed(
             3
           )}g) exceeds expected (${expectedMetal.toFixed(
             3
-          )}g). Please specify weightIncreaseReason.`
+          )}g). Choose a Weight Increase Source (Karigar Retained Return, Fresh Admin Gold, or Weighing Correction).`
         );
       }
     }
@@ -1386,6 +1660,28 @@ export async function receiveWork(
       visit.order.purity.id,
       null
     );
+
+    if (weightGain.gt(ZERO) && input.weightIncreaseSource) {
+      await applyWeightIncreaseGain(tx, {
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        orderId: visit.order.id,
+        bagNumber: visit.order.bagNumber,
+        orderProcessId: visit.orderProcessId,
+        processVisitId: visit.id,
+        karigarId: visit.karigarId,
+        purityId: visit.order.purity.id,
+        purityCode: visit.order.purity.code,
+        purityLabel: visit.order.purity.displayLabel,
+        touch,
+        gainMetal: weightGain,
+        destAccountId: (visit.heldByAdmin ? holdAcct : karigarAcct).id,
+        businessDate,
+        source: input.weightIncreaseSource,
+        reasonText: input.weightIncreaseReason?.trim() || input.weightIncreaseSource,
+        idempotencyKey: idemp,
+      });
+    }
 
     if (newlyRecordedLoss.gt(ZERO)) {
       const lossPoolAcct = await ensureAccount(
@@ -1581,6 +1877,90 @@ export async function receiveWork(
   });
 }
 
+export async function resumeHeldWork(
+  actor: ActorContext,
+  input: {
+    processVisitId: string;
+    businessDate?: string | Date;
+    idempotencyKey?: string;
+  }
+) {
+  assertStaff(actor);
+  await ensureFlexibleWorkflowSchema();
+  const businessDate = parseBusinessDate(input.businessDate);
+  const idemp = input.idempotencyKey || newId("resume");
+
+  return prisma.$transaction(async (tx) => {
+    const visit = await tx.processVisit.findFirst({
+      where: { id: input.processVisitId, organizationId: actor.organizationId },
+      include: {
+        order: { include: { purity: true } },
+        orderProcess: true,
+        karigar: true,
+      },
+    });
+    if (!visit) throw new NotFoundError("Process visit not found");
+    if (!visit.heldByAdmin) {
+      throw new ConflictError("This visit is already with the karigar");
+    }
+    const amt = roundInternal(visit.lastWeighedMetalWeight);
+    const touch = new Decimal(visit.touchSnapshot);
+    if (amt.gt(ZERO)) {
+      const holdAcct = await ensureAccount(
+        tx,
+        actor.organizationId,
+        `ORDER_ADMIN_HOLD_${visit.order.purity.code}`,
+        `Order Held By Admin - ${visit.order.purity.displayLabel}`,
+        "KARIGAR_CUSTODY",
+        visit.order.purity.id,
+        null
+      );
+      const karigarAcct = await ensureAccount(
+        tx,
+        actor.organizationId,
+        `KARIGAR_CUSTODY_${visit.karigar.id}`,
+        `Karigar Custody - ${visit.karigar.name} (${visit.karigar.karigarCode})`,
+        "KARIGAR_CUSTODY",
+        null,
+        visit.karigar.id
+      );
+      await postJournal(tx, {
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        transactionType: "PROCESS_CUSTODY_TRANSFER",
+        businessDate,
+        purityId: visit.order.purity.id,
+        touchPercent: touch,
+        physicalWeight: amt,
+        fineEquivalentWeight: calculateFineEquivalent(amt, touch),
+        sourceAccountId: holdAcct.id,
+        destinationAccountId: karigarAcct.id,
+        sourceReference: `BAG-${visit.order.bagNumber}-RESUME`,
+        reason: `Returned unfinished Bag #${visit.order.bagNumber} (${amt.toFixed(3)}g) to ${visit.karigar.name} to continue ${visit.orderProcess.processType}`,
+        orderId: visit.order.id,
+        orderProcessId: visit.orderProcessId,
+        processVisitId: visit.id,
+        karigarId: visit.karigarId,
+        idempotencyKey: `${idemp}_jtx`,
+      });
+    }
+
+    await tx.processVisit.update({
+      where: { id: visit.id },
+      data: {
+        heldByAdmin: false,
+        custodyRemainingWeight: amt,
+      },
+    });
+    await tx.orderProcess.update({
+      where: { id: visit.orderProcessId },
+      data: { custodyMetalWeight: amt },
+    });
+
+    return { ok: true, resumedWeight: amt.toFixed(3) };
+  });
+}
+
 /**
  * Recovery workspace summary:
  * 1) Running visits needing current weighing (so loss can be recorded & recovered mid-order/repair)
@@ -1589,8 +1969,16 @@ export async function receiveWork(
  */
 export async function getFlexibleRecoverySummary(
   organizationId: string,
-  karigarId?: string
+  karigarId?: string,
+  sheetId?: string
 ) {
+  await ensureFlexibleWorkflowSchema();
+  const sheetWhere =
+    sheetId === "ACTIVE"
+      ? { registerSheetId: null }
+      : sheetId && sheetId !== "ALL"
+      ? { registerSheetId: sheetId }
+      : {};
   const [openVisits, pendingProcs, lossRecords] = await Promise.all([
     prisma.processVisit.findMany({
       where: {
@@ -1601,6 +1989,7 @@ export async function getFlexibleRecoverySummary(
           status: {
             notIn: ["CANCELLED", "CANCELLATION_PENDING_RECONCILIATION"],
           },
+          ...sheetWhere,
         },
       },
       include: {
@@ -1632,6 +2021,7 @@ export async function getFlexibleRecoverySummary(
           status: {
             notIn: ["CANCELLED", "CANCELLATION_PENDING_RECONCILIATION"],
           },
+          ...sheetWhere,
         },
       },
       include: {
@@ -1654,6 +2044,10 @@ export async function getFlexibleRecoverySummary(
         organizationId,
         eligibilityStatus: { not: "VOIDED" },
         ...(karigarId ? { karigarId } : {}),
+        order: {
+          status: { notIn: ["CANCELLED", "CANCELLATION_PENDING_RECONCILIATION"] },
+          ...sheetWhere,
+        },
       },
       include: {
         karigar: { select: { id: true, name: true, karigarCode: true } },
