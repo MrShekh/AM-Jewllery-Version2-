@@ -5,11 +5,13 @@ import { erpService } from "@/lib/domain";
 import { getAdminMakingChargeSummary } from "@/lib/admin-making-charge";
 import { getCastingLossSummary } from "@/lib/casting-loss";
 import { getDashboardSchedulerAlerts } from "@/lib/scheduler-service";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireServerActor();
+    await ensureFlexibleWorkflowSchema();
     const sp = req.nextUrl.searchParams;
     const [summary, adminMakingCharge, castingLoss, schedulerAlerts, activeOrders, savedSheets] =
       await Promise.all([

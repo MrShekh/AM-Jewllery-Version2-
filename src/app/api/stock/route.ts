@@ -3,10 +3,12 @@ import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { erpService } from "@/lib/domain";
 import { getCustomerAdvanceBreakdown } from "@/lib/directory-stats";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireServerActor();
+    await ensureFlexibleWorkflowSchema();
     const search = req.nextUrl.searchParams.get("search") || undefined;
     const [
       reconciliation,

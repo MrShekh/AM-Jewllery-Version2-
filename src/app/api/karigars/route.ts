@@ -3,6 +3,7 @@ import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { ConflictError, erpService, NotFoundError, ProcessType } from "@/lib/domain";
 import { prisma } from "@/lib/prisma";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 import {
   getKarigarDirectoryStats,
   getKarigarProfileWorkspace,
@@ -11,6 +12,7 @@ import {
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireServerActor();
+    await ensureFlexibleWorkflowSchema();
     const karigarId = req.nextUrl.searchParams.get("karigarId") || undefined;
     if (karigarId) {
       const sheetId = req.nextUrl.searchParams.get("sheetId") || undefined;

@@ -3,6 +3,7 @@ import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { erpService, ProcessType, StoneComponentInput } from "@/lib/domain";
 import { prisma } from "@/lib/prisma";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 import { Decimal } from "@prisma/client/runtime/library";
 
 export async function POST(
@@ -11,6 +12,7 @@ export async function POST(
 ) {
   try {
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+    await ensureFlexibleWorkflowSchema();
     const { id: orderId } = await context.params;
     const body = await req.json();
     const action = String(body.action || "POST_PROCESS_ENTRY");

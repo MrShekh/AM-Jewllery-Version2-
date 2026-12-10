@@ -39,7 +39,7 @@ let ensureFlexSchemaPromise: Promise<void> | null = null;
  * Idempotently ensures new flexible workflow columns/tables exist in PostgreSQL
  * even before `prisma db push` is run manually on production.
  */
-async function ensureFlexibleWorkflowSchema(): Promise<void> {
+export async function ensureFlexibleWorkflowSchema(): Promise<void> {
   if (!ensureFlexSchemaPromise) {
     ensureFlexSchemaPromise = (async () => {
       await prisma.$executeRawUnsafe(`

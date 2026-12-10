@@ -3,10 +3,12 @@ import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { erpService, ProcessType } from "@/lib/domain";
 import { prisma } from "@/lib/prisma";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+    await ensureFlexibleWorkflowSchema();
     const sp = req.nextUrl.searchParams;
     const karigarId = sp.get("karigarId") || undefined;
     const processType = (sp.get("processType") as ProcessType) || undefined;

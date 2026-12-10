@@ -3,6 +3,7 @@ import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { erpService, ProcessType } from "@/lib/domain";
 import { prisma } from "@/lib/prisma";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 import {
   buildSafeCsv,
   formatKolkataDateDDMMYYYY,
@@ -11,6 +12,7 @@ import {
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireServerActor();
+    await ensureFlexibleWorkflowSchema();
     const format = req.nextUrl.searchParams.get("format");
 
     if (format === "csv_register") {
