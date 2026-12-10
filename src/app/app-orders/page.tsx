@@ -1581,13 +1581,41 @@ export default function AppOrdersManagerPage() {
                           >
                             + Add Staff Login
                           </button>
-                          {isLinked ? (
+                          {isLinked && (
                             <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#0F3D2E] font-semibold">
                               {customerLogins.length > 1
                                 ? `${customerLogins.length} Logins Active`
                                 : "Active on App"}
                             </span>
-                          ) : pending ? (
+                          )}
+                          {isLinked && !pending && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setError(null);
+                                const res = await fetch("/api/invitations", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    action: "CREATE_RESET_INVITE",
+                                    customerId: c.id,
+                                    userId: customerLogins[0]?.id,
+                                  }),
+                                });
+                                const d = await res.json();
+                                if (!res.ok || !d.ok) {
+                                  setError(d.error || "Failed to generate reset link");
+                                } else {
+                                  setMessage(`Generated fresh login/reset link for ${c.name} (${d.email}). Click Copy Link or WhatsApp below!`);
+                                  await reloadInvites();
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-[11px] cursor-pointer"
+                            >
+                              New / Reset Link
+                            </button>
+                          )}
+                          {pending ? (
                             <>
                               <button
                                 type="button"

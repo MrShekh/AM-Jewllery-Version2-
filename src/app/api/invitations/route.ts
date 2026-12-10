@@ -128,25 +128,40 @@ export async function POST(req: NextRequest) {
       }
 
       const passwordHash = await bcrypt.hash(password, 10);
+      const normalizedEmail = invite.email.toLowerCase();
       const user = await prisma.$transaction(async (tx) => {
-        const created = await tx.user.create({
-          data: {
+        const existingUser = await tx.user.findFirst({
+          where: {
             organizationId: invite.organizationId,
-            email: invite.email.toLowerCase(),
-            name: displayName || invite.displayName,
-            passwordHash,
-            role: invite.role,
-            customerId: invite.role === "CUSTOMER" ? invite.customerId : null,
-            linkedKarigarId:
-              invite.role === "CAD_DESIGNER" ? invite.linkedKarigarId : null,
-            canViewBills: invite.role === "CUSTOMER" ? invite.canViewBills : true,
+            email: normalizedEmail,
           },
         });
+        const saved = existingUser
+          ? await tx.user.update({
+              where: { id: existingUser.id },
+              data: {
+                passwordHash,
+                ...(displayName ? { name: displayName } : {}),
+              },
+            })
+          : await tx.user.create({
+              data: {
+                organizationId: invite.organizationId,
+                email: normalizedEmail,
+                name: displayName || invite.displayName,
+                passwordHash,
+                role: invite.role,
+                customerId: invite.role === "CUSTOMER" ? invite.customerId : null,
+                linkedKarigarId:
+                  invite.role === "CAD_DESIGNER" ? invite.linkedKarigarId : null,
+                canViewBills: invite.role === "CUSTOMER" ? invite.canViewBills : true,
+              },
+            });
         await tx.accountInvitation.update({
           where: { id: invite.id },
-          data: { acceptedAt: new Date(), acceptedUserId: created.id },
+          data: { acceptedAt: new Date(), acceptedUserId: saved.id },
         });
-        return created;
+        return saved;
       });
 
       return NextResponse.json({
@@ -157,6 +172,73 @@ export async function POST(req: NextRequest) {
     }
 
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+
+    if (body?.action === "CREATE_RESET_INVITE") {
+      const customerId = String(body?.customerId || "").trim();
+      const userId = body?.userId ? String(body.userId).trim() : null;
+      if (!customerId) {
+        return NextResponse.json(
+          { ok: false, error: "customerId is required" },
+          { status: 400 }
+        );
+      }
+      const [cust, linkedUser] = await Promise.all([
+        prisma.customer.findFirst({
+          where: { id: customerId, organizationId: actor.organizationId },
+        }),
+        userId
+          ? prisma.user.findFirst({
+              where: {
+                id: userId,
+                organizationId: actor.organizationId,
+                customerId,
+              },
+            })
+          : prisma.user.findFirst({
+              where: {
+                organizationId: actor.organizationId,
+                customerId,
+                role: "CUSTOMER",
+              },
+            }),
+      ]);
+      if (!cust) {
+        return NextResponse.json(
+          { ok: false, error: "Customer not found" },
+          { status: 404 }
+        );
+      }
+      const digits = (cust.phone || "").replace(/\D/g, "");
+      const fallbackEmail = digits
+        ? `${digits}@customer.amjewellers.local`
+        : `${cust.customerCode.toLowerCase().replace(/[^a-z0-9]/g, "")}@customer.amjewellers.local`;
+      const email =
+        linkedUser?.email ||
+        (cust.email || "").trim().toLowerCase() ||
+        fallbackEmail;
+      const token = crypto.randomBytes(24).toString("hex");
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+      const invite = await prisma.accountInvitation.create({
+        data: {
+          organizationId: actor.organizationId,
+          token,
+          role: "CUSTOMER",
+          email,
+          displayName: linkedUser?.name || cust.name,
+          customerId: cust.id,
+          canViewBills: linkedUser?.canViewBills ?? true,
+          expiresAt,
+          createdById: actor.userId,
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        invitePath: `/invite/${invite.token}`,
+        email,
+      });
+    }
 
     if (body?.action === "TOGGLE_BILL_ACCESS") {
       const userId = String(body?.userId || "").trim();
