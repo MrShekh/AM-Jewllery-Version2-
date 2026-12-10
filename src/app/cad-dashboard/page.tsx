@@ -10,7 +10,43 @@ import {
 } from "@/lib/client-cache";
 import { CheckCircle2, LogOut, MessageSquare, Play, Bell } from "lucide-react";
 
-type CadTab = "TO_START" | "IN_PROGRESS" | "CHANGES_REQUIRED" | "CAD_READY";
+type CadTab =
+  | "APPROVED_POOL"
+  | "TO_START"
+  | "IN_PROGRESS"
+  | "CHANGES_REQUIRED"
+  | "CAD_READY";
+
+interface ApprovedOrderCard {
+  requestId: string;
+  requestNumber: string;
+  customerName: string;
+  customerCode: string;
+  submittedAt: string;
+  requestedDeliveryDate: string | null;
+  confirmedDeliveryDate: string | null;
+  customerNote: string | null;
+  managerVisibleNote: string | null;
+  claimStatus: "UNCLAIMED" | "CLAIMED" | "DONE";
+  claimedByUserId: string | null;
+  claimedByName: string | null;
+  doneAt: string | null;
+  doneByName: string | null;
+  linkedBags: Array<{ orderId: string; bagNumber: string; sheetTitle: string }>;
+  items: Array<{
+    id: string;
+    name: string;
+    code: string;
+    thumbnailUrl: string | null;
+    quantity: number;
+    size: string | null;
+    purityLabel: string;
+    targetWeight: string | null;
+    textInstructions: string | null;
+    voiceAttachmentId: string | null;
+    referenceMediaIds: string[];
+  }>;
+}
 
 interface CadJob {
   id: string;
@@ -39,8 +75,11 @@ interface CadJob {
 export default function CadDesignerDashboardPage() {
   const router = useRouter();
   const [actor, setActor] = useState<ReturnType<typeof getCachedActor>>(null);
-  const [tab, setTab] = useState<CadTab>("TO_START");
+  const [tab, setTab] = useState<CadTab>("APPROVED_POOL");
+  const [poolFilter, setPoolFilter] = useState<"ALL" | "UNCLAIMED" | "MINE" | "DONE">("ALL");
   const [jobs, setJobs] = useState<CadJob[]>([]);
+  const [approvedOrders, setApprovedOrders] = useState<ApprovedOrderCard[]>([]);
+  const [actingReqId, setActingReqId] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +108,7 @@ export default function CadDesignerDashboardPage() {
       return;
     }
     setJobs(data.jobs || []);
+    setApprovedOrders(data.approvedOrders || []);
     setUnreadCount(data.unreadCount || 0);
     setLoading(false);
   }, [router]);
@@ -109,6 +149,37 @@ export default function CadDesignerDashboardPage() {
     await loadJobs();
   }
 
+  async function runRequestAction(
+    req: ApprovedOrderCard,
+    action: "CLAIM_REQUEST" | "UNCLAIM_REQUEST" | "DONE_REQUEST"
+  ) {
+    setActingReqId(req.requestId);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/cad", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: req.requestId, action }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setError(data.error || "Action failed");
+        return;
+      }
+      setMessage(
+        action === "DONE_REQUEST"
+          ? `${req.requestNumber} marked Design Done (no upload needed). Manager notified!`
+          : action === "CLAIM_REQUEST"
+          ? `Picked ${req.requestNumber} (${req.customerName}).`
+          : `Released ${req.requestNumber} back to available pool.`
+      );
+      await loadJobs();
+    } finally {
+      setActingReqId(null);
+    }
+  }
+
   async function handleLogout() {
     clearAllClientCache();
     await fetch("/api/auth/logout", { method: "POST" });
@@ -120,12 +191,19 @@ export default function CadDesignerDashboardPage() {
   }
 
   const counts = {
+    APPROVED_POOL: approvedOrders.length,
     TO_START: jobs.filter((j) => j.status === "TO_START").length,
     IN_PROGRESS: jobs.filter((j) => j.status === "IN_PROGRESS").length,
     CHANGES_REQUIRED: jobs.filter((j) => j.status === "CHANGES_REQUIRED").length,
     CAD_READY: jobs.filter((j) => j.status === "CAD_READY").length,
   };
   const visibleJobs = jobs.filter((j) => j.status === tab);
+  const visibleApproved = approvedOrders.filter((r) => {
+    if (poolFilter === "UNCLAIMED") return r.claimStatus === "UNCLAIMED";
+    if (poolFilter === "MINE") return r.claimedByUserId === actor.userId && r.claimStatus === "CLAIMED";
+    if (poolFilter === "DONE") return r.claimStatus === "DONE";
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -172,7 +250,8 @@ export default function CadDesignerDashboardPage() {
         <div className="flex flex-wrap gap-2 bg-white border border-slate-200 rounded-lg p-2 text-xs">
           {(
             [
-              ["TO_START", `To Start (${counts.TO_START})`],
+              ["APPROVED_POOL", `Approved Customer Orders (${counts.APPROVED_POOL})`],
+              ["TO_START", `Assigned To Start (${counts.TO_START})`],
               ["IN_PROGRESS", `In Progress (${counts.IN_PROGRESS})`],
               ["CHANGES_REQUIRED", `Changes Required (${counts.CHANGES_REQUIRED})`],
               ["CAD_READY", `CAD Ready (${counts.CAD_READY})`],
@@ -193,7 +272,212 @@ export default function CadDesignerDashboardPage() {
           ))}
         </div>
 
-        {visibleJobs.length === 0 ? (
+        {tab === "APPROVED_POOL" ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg p-2.5 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ["ALL", `All (${approvedOrders.length})`],
+                    ["UNCLAIMED", `Available (${approvedOrders.filter((r) => r.claimStatus === "UNCLAIMED").length})`],
+                    ["MINE", `With Me (${approvedOrders.filter((r) => r.claimStatus === "CLAIMED" && r.claimedByUserId === actor.userId).length})`],
+                    ["DONE", `Done (${approvedOrders.filter((r) => r.claimStatus === "DONE").length})`],
+                  ] as const
+                ).map(([fk, fl]) => (
+                  <button
+                    key={fk}
+                    type="button"
+                    onClick={() => setPoolFilter(fk)}
+                    className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                      poolFilter === fk
+                        ? "bg-blue-700 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {fl}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Pick an available order → Complete CAD → Click <strong>Mark Design Done</strong> (no file upload needed).
+              </span>
+            </div>
+
+            {visibleApproved.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-xs text-slate-500">
+                No approved orders in this view.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {visibleApproved.map((req) => {
+                  const isMine = req.claimedByUserId === actor.userId;
+                  const isBusy = actingReqId === req.requestId;
+                  return (
+                    <div
+                      key={req.requestId}
+                      className="bg-white border border-slate-200 rounded-lg p-4 space-y-3 text-xs shadow-2xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold text-sm text-slate-900">
+                              {req.requestNumber}
+                            </span>
+                            <span className="font-bold text-slate-800">
+                              {req.customerName} ({req.customerCode})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                            Submitted: {req.submittedAt}
+                            {req.confirmedDeliveryDate
+                              ? ` • Confirmed Delivery: ${req.confirmedDeliveryDate}`
+                              : req.requestedDeliveryDate
+                              ? ` • Requested Delivery: ${req.requestedDeliveryDate}`
+                              : ""}
+                          </div>
+                          {req.linkedBags.length > 0 && (
+                            <div className="text-[11px] text-blue-800 font-semibold mt-0.5">
+                              Bag:{" "}
+                              {req.linkedBags
+                                .map((b) => `#${b.bagNumber} (${b.sheetTitle})`)
+                                .join(", ")}
+                            </div>
+                          )}
+                        </div>
+
+                        {req.claimStatus === "DONE" ? (
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[11px]">
+                            Done by {req.doneByName || req.claimedByName || "Designer"}
+                          </span>
+                        ) : req.claimStatus === "CLAIMED" ? (
+                          <span
+                            className={`px-2.5 py-1 rounded-full border font-bold text-[11px] ${
+                              isMine
+                                ? "bg-blue-100 text-blue-900 border-blue-300"
+                                : "bg-amber-100 text-amber-900 border-amber-300"
+                            }`}
+                          >
+                            {isMine ? "With You" : `With ${req.claimedByName}`}
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
+                            Available
+                          </span>
+                        )}
+                      </div>
+
+                      {req.customerNote && (
+                        <div className="p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-950">
+                          <strong>Customer Note:</strong> {req.customerNote}
+                        </div>
+                      )}
+                      {req.managerVisibleNote && (
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-800">
+                          <strong>Manager Note:</strong> {req.managerVisibleNote}
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        {req.items.map((it) => (
+                          <div
+                            key={it.id}
+                            className="p-2.5 border border-slate-200 rounded-md bg-slate-50/70 flex gap-3 items-start"
+                          >
+                            {it.thumbnailUrl ? (
+                              <a
+                                href={it.thumbnailUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="w-16 h-16 rounded border border-slate-200 overflow-hidden shrink-0 bg-white"
+                              >
+                                <img
+                                  src={it.thumbnailUrl}
+                                  alt={it.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              </a>
+                            ) : (
+                              <div className="w-16 h-16 rounded border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 shrink-0">
+                                No Photo
+                              </div>
+                            )}
+                            <div className="flex-1 min-w-0 space-y-1">
+                              <div className="font-bold text-slate-900">
+                                {it.name} <span className="font-mono text-slate-500">× {it.quantity}</span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                                <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 rounded font-medium">
+                                  {it.purityLabel}
+                                </span>
+                                {it.targetWeight && (
+                                  <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">
+                                    {it.targetWeight}g
+                                  </span>
+                                )}
+                                {it.size && (
+                                  <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">
+                                    Size: {it.size}
+                                  </span>
+                                )}
+                              </div>
+                              {it.textInstructions && (
+                                <div className="text-[11px] text-slate-700">
+                                  {it.textInstructions}
+                                </div>
+                              )}
+                              {it.voiceAttachmentId && (
+                                <audio
+                                  controls
+                                  src={`/api/app-attachments/${it.voiceAttachmentId}`}
+                                  className="h-7 max-w-full mt-1"
+                                />
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                        {req.claimStatus === "UNCLAIMED" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void runRequestAction(req, "CLAIM_REQUEST")}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            {isBusy ? "Picking..." : "Pick / Claim This Order"}
+                          </button>
+                        )}
+                        {req.claimStatus === "CLAIMED" && isMine && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void runRequestAction(req, "DONE_REQUEST")}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {isBusy ? "Saving..." : "Mark Design Done"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void runRequestAction(req, "UNCLAIM_REQUEST")}
+                              className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded font-medium cursor-pointer"
+                            >
+                              Release
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : visibleJobs.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-xs text-slate-500">
             No CAD tasks in {tab.replace(/_/g, " ")}.
           </div>

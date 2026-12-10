@@ -11,6 +11,7 @@ import {
   notifyOrganizationManagers,
 } from "@/lib/app-notifications";
 import { formatKolkataDateYYYYMMDD } from "@/lib/date-and-export";
+import { setJobCardHolder } from "@/lib/job-card-tracking";
 
 export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
   if (actor.role !== "OWNER_ADMIN" && actor.role !== "OPERATOR") {
@@ -482,6 +483,47 @@ export async function linkRequestItemsToBag(
       });
       createdLinks.push(linkRow);
     }
+    // Sync CAD designer job card holder if any linked request was already claimed/completed by a designer
+    const reqIds = Array.from(
+      new Set(
+        (
+          await tx.customerOrderRequestItem.findMany({
+            where: { id: { in: links.map((l) => l.requestItemId) } },
+            select: { requestId: true },
+          })
+        ).map((x) => x.requestId)
+      )
+    );
+    if (reqIds.length > 0) {
+      const claimEvt = await tx.auditEvent.findFirst({
+        where: {
+          organizationId: actor.organizationId,
+          entityType: "CAD_REQUEST_CLAIM",
+          entityId: { in: reqIds },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (claimEvt?.metadataJson) {
+        const meta = safeObj(claimEvt.metadataJson);
+        if (meta.status === "CLAIMED") {
+          await setJobCardHolder({
+            organizationId: actor.organizationId,
+            actorId: actor.userId,
+            orderId: order.id,
+            holderType: "CAD_DESIGNER",
+            holderName: String(meta.claimedByName || "CAD Designer"),
+          });
+        } else if (meta.status === "DONE") {
+          await setJobCardHolder({
+            organizationId: actor.organizationId,
+            actorId: actor.userId,
+            orderId: order.id,
+            holderType: "OFFICE",
+            holderName: `CAD Done (${String(meta.doneByName || meta.claimedByName || "Designer")})`,
+          });
+        }
+      }
+    }
     return createdLinks;
   });
 }
@@ -685,7 +727,8 @@ export async function listCadDesignerJobs(actor: ActorContext) {
     throw new ForbiddenError("CAD Designer access required");
   }
 
-  const [assignments, notifications, unreadCount] = await Promise.all([
+  const [assignments, notifications, unreadCount, approvedRequests, claimEvents] =
+    await Promise.all([
     prisma.orderCadAssignment.findMany({
       where: {
         organizationId: actor.organizationId,
@@ -724,7 +767,47 @@ export async function listCadDesignerJobs(actor: ActorContext) {
         isRead: false,
       },
     }),
+    prisma.customerOrderRequest.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        status: "APPROVED",
+      },
+      orderBy: [{ confirmedDeliveryDate: "asc" }, { submittedAt: "desc" }],
+      include: {
+        customer: { select: { id: true, name: true, customerCode: true } },
+        items: {
+          include: {
+            bagLinks: {
+              where: { isActive: true },
+              include: {
+                order: {
+                  select: {
+                    id: true,
+                    bagNumber: true,
+                    registerSheet: { select: { id: true, title: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+    prisma.auditEvent.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        entityType: "CAD_REQUEST_CLAIM",
+      },
+      orderBy: { createdAt: "desc" },
+    }),
   ]);
+
+  const claimByRequestId = new Map<string, Record<string, unknown>>();
+  for (const ev of claimEvents) {
+    if (!claimByRequestId.has(ev.entityId)) {
+      claimByRequestId.set(ev.entityId, safeObj(ev.metadataJson || "{}"));
+    }
+  }
 
   // Never expose customer contact details, full chat, or financial balances to designers
   const mediaIds = Array.from(
@@ -769,9 +852,245 @@ export async function listCadDesignerJobs(actor: ActorContext) {
         .filter(Boolean),
       versions: a.versions,
     })),
+    approvedOrders: approvedRequests.map((r) => {
+      const claim = claimByRequestId.get(r.id);
+      const claimStatus =
+        claim?.status === "DONE"
+          ? "DONE"
+          : claim?.status === "CLAIMED"
+          ? "CLAIMED"
+          : "UNCLAIMED";
+      const linkedBagsMap = new Map<
+        string,
+        { orderId: string; bagNumber: string; sheetTitle: string }
+      >();
+      for (const it of r.items) {
+        for (const bl of it.bagLinks) {
+          linkedBagsMap.set(bl.order.id, {
+            orderId: bl.order.id,
+            bagNumber: bl.order.bagNumber,
+            sheetTitle: bl.order.registerSheet?.title || "Active Sheet",
+          });
+        }
+      }
+      return {
+        requestId: r.id,
+        requestNumber: r.requestNumber,
+        customerName: r.customer.name,
+        customerCode: r.customer.customerCode,
+        submittedAt: formatKolkataDateYYYYMMDD(r.submittedAt),
+        requestedDeliveryDate: r.requestedDeliveryDate
+          ? formatKolkataDateYYYYMMDD(r.requestedDeliveryDate)
+          : null,
+        confirmedDeliveryDate: r.confirmedDeliveryDate
+          ? formatKolkataDateYYYYMMDD(r.confirmedDeliveryDate)
+          : null,
+        customerNote: r.customerNote,
+        managerVisibleNote: r.managerVisibleNote,
+        claimStatus,
+        claimedByUserId: (claim?.claimedByUserId as string) || null,
+        claimedByName: (claim?.claimedByName as string) || null,
+        doneAt: (claim?.doneAt as string) || null,
+        doneByName: (claim?.doneByName as string) || null,
+        linkedBags: Array.from(linkedBagsMap.values()),
+        items: r.items.map((it) => {
+          const snap = safeObj(it.designSnapshotJson);
+          const mediaIds = safeArr(it.referenceMediaIdsJson);
+          return {
+            id: it.id,
+            name: String(snap.name || "Jewellery Item"),
+            code: String(snap.code || "CUSTOM"),
+            thumbnailUrl:
+              (snap.thumbnailUrl ? String(snap.thumbnailUrl) : null) ||
+              (mediaIds[0] ? `/api/app-attachments/${mediaIds[0]}` : null),
+            quantity: it.quantity,
+            size: it.size,
+            purityLabel: it.purityLabelSnapshot || "-",
+            targetWeight: it.targetWeight ? Number(it.targetWeight).toFixed(3) : null,
+            textInstructions: it.textInstructions,
+            voiceAttachmentId: it.voiceAttachmentId,
+            referenceMediaIds: mediaIds,
+          };
+        }),
+      };
+    }),
     notifications,
     unreadCount,
   };
+}
+
+export async function claimOrCompleteApprovedRequest(
+  actor: ActorContext,
+  input: {
+    requestId: string;
+    action: "CLAIM" | "UNCLAIM" | "MARK_DONE";
+  }
+) {
+  if (actor.role !== "CAD_DESIGNER") {
+    throw new ForbiddenError("CAD Designer access required");
+  }
+  const reqRow = await prisma.customerOrderRequest.findFirst({
+    where: {
+      id: input.requestId,
+      organizationId: actor.organizationId,
+      status: "APPROVED",
+    },
+    include: {
+      customer: { select: { name: true } },
+      items: {
+        include: {
+          bagLinks: {
+            where: { isActive: true },
+            select: { orderId: true },
+          },
+        },
+      },
+    },
+  });
+  if (!reqRow) {
+    throw new NotFoundError("Approved customer order not found");
+  }
+
+  const latest = await prisma.auditEvent.findFirst({
+    where: {
+      organizationId: actor.organizationId,
+      entityType: "CAD_REQUEST_CLAIM",
+      entityId: reqRow.id,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  const cur = latest?.metadataJson ? safeObj(latest.metadataJson) : {};
+  const designerName = actor.name || actor.email || "CAD Designer";
+  const linkedOrderIds = Array.from(
+    new Set(reqRow.items.flatMap((it) => it.bagLinks.map((b) => b.orderId)))
+  );
+
+  if (input.action === "CLAIM") {
+    if (cur.status === "DONE") {
+      throw new ConflictError("This order's CAD design is already marked Done");
+    }
+    if (cur.status === "CLAIMED" && cur.claimedByUserId !== actor.userId) {
+      throw new ConflictError(
+        `Already picked by ${String(cur.claimedByName || "another designer")}`
+      );
+    }
+    await prisma.auditEvent.deleteMany({
+      where: {
+        organizationId: actor.organizationId,
+        entityType: "CAD_REQUEST_CLAIM",
+        entityId: reqRow.id,
+      },
+    });
+    await prisma.auditEvent.create({
+      data: {
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        entityType: "CAD_REQUEST_CLAIM",
+        entityId: reqRow.id,
+        action: "CAD_REQUEST_CLAIMED",
+        summary: `${designerName} picked ${reqRow.requestNumber} for CAD`,
+        metadataJson: JSON.stringify({
+          status: "CLAIMED",
+          claimedByUserId: actor.userId,
+          claimedByName: designerName,
+          claimedAt: new Date().toISOString(),
+        }),
+      },
+    });
+    for (const oid of linkedOrderIds) {
+      await setJobCardHolder({
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        orderId: oid,
+        holderType: "CAD_DESIGNER",
+        holderName: designerName,
+      });
+    }
+    await notifyOrganizationManagers(actor.organizationId, {
+      category: "CAD_ASSIGNED",
+      title: `CAD Picked — ${reqRow.requestNumber}`,
+      body: `${designerName} picked ${reqRow.requestNumber} (${reqRow.customer.name}).`,
+      linkUrl: "/app-orders",
+      metadata: { requestId: reqRow.id },
+    });
+    return { status: "CLAIMED", claimedByName: designerName };
+  }
+
+  if (input.action === "UNCLAIM") {
+    if (cur.status === "CLAIMED" && cur.claimedByUserId !== actor.userId) {
+      throw new ForbiddenError("Only the designer who picked this order can release it");
+    }
+    await prisma.auditEvent.deleteMany({
+      where: {
+        organizationId: actor.organizationId,
+        entityType: "CAD_REQUEST_CLAIM",
+        entityId: reqRow.id,
+      },
+    });
+    for (const oid of linkedOrderIds) {
+      await setJobCardHolder({
+        organizationId: actor.organizationId,
+        actorId: actor.userId,
+        orderId: oid,
+        holderType: "OFFICE",
+        holderName: "Office / Unassigned",
+      });
+    }
+    return { status: "UNCLAIMED" };
+  }
+
+  // MARK_DONE (no file upload needed!)
+  if (
+    cur.status === "CLAIMED" &&
+    cur.claimedByUserId &&
+    cur.claimedByUserId !== actor.userId
+  ) {
+    throw new ForbiddenError(
+      `This order is with ${String(cur.claimedByName || "another designer")}`
+    );
+  }
+  const nowIso = new Date().toISOString();
+  await prisma.auditEvent.deleteMany({
+    where: {
+      organizationId: actor.organizationId,
+      entityType: "CAD_REQUEST_CLAIM",
+      entityId: reqRow.id,
+    },
+  });
+  await prisma.auditEvent.create({
+    data: {
+      organizationId: actor.organizationId,
+      actorId: actor.userId,
+      entityType: "CAD_REQUEST_CLAIM",
+      entityId: reqRow.id,
+      action: "CAD_REQUEST_DONE",
+      summary: `${designerName} marked CAD design done for ${reqRow.requestNumber}`,
+      metadataJson: JSON.stringify({
+        status: "DONE",
+        claimedByUserId: actor.userId,
+        claimedByName: designerName,
+        doneByName: designerName,
+        doneAt: nowIso,
+      }),
+    },
+  });
+  for (const oid of linkedOrderIds) {
+    await setJobCardHolder({
+      organizationId: actor.organizationId,
+      actorId: actor.userId,
+      orderId: oid,
+      holderType: "OFFICE",
+      holderName: `CAD Done (${designerName})`,
+    });
+  }
+  await notifyOrganizationManagers(actor.organizationId, {
+    category: "CAD_READY",
+    title: `CAD Design Done — ${reqRow.requestNumber}`,
+    body: `${designerName} completed CAD design for ${reqRow.requestNumber} (${reqRow.customer.name}). Ready for production!`,
+    linkUrl: "/app-orders",
+    metadata: { requestId: reqRow.id, doneByName: designerName },
+  });
+  return { status: "DONE", doneByName: designerName };
 }
 
 export async function performCadDesignerAction(
@@ -805,13 +1124,21 @@ export async function performCadDesignerAction(
   }
 
   if (input.action === "START_WORK") {
-    return prisma.orderCadAssignment.update({
+    const updated = await prisma.orderCadAssignment.update({
       where: { id: assignment.id },
       data: {
         status: "IN_PROGRESS",
         acknowledgedVersion: assignment.currentVersion,
       },
     });
+    await setJobCardHolder({
+      organizationId: actor.organizationId,
+      actorId: actor.userId,
+      orderId: assignment.orderId,
+      holderType: "CAD_DESIGNER",
+      holderName: actor.name || actor.email || "CAD Designer",
+    });
+    return updated;
   }
 
   if (input.action === "ACKNOWLEDGE") {
@@ -888,6 +1215,14 @@ export async function performCadDesignerAction(
       assignmentId: assignment.id,
       version: assignment.currentVersion,
     },
+  });
+
+  await setJobCardHolder({
+    organizationId: actor.organizationId,
+    actorId: actor.userId,
+    orderId: assignment.orderId,
+    holderType: "OFFICE",
+    holderName: `CAD Done (${actor.name || "Designer"})`,
   });
 
   return prisma.orderCadAssignment.findUniqueOrThrow({

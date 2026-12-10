@@ -3,6 +3,7 @@ import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { getFeatureFlags } from "@/lib/env-safety";
 import {
+  claimOrCompleteApprovedRequest,
   listCadDesignerJobs,
   performCadDesignerAction,
 } from "@/lib/app-orders-cad-service";
@@ -36,6 +37,26 @@ export async function POST(req: NextRequest) {
     }
     const actor = await requireServerActor(["CAD_DESIGNER"]);
     const body = await req.json();
+    const action = String(body?.action || "");
+
+    if (
+      action === "CLAIM_REQUEST" ||
+      action === "UNCLAIM_REQUEST" ||
+      action === "DONE_REQUEST"
+    ) {
+      const mappedAction =
+        action === "CLAIM_REQUEST"
+          ? "CLAIM"
+          : action === "UNCLAIM_REQUEST"
+          ? "UNCLAIM"
+          : "MARK_DONE";
+      const result = await claimOrCompleteApprovedRequest(actor, {
+        requestId: String(body?.requestId || ""),
+        action: mappedAction,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
     const assignment = await performCadDesignerAction(actor, {
       assignmentId: String(body?.assignmentId || ""),
       action: body?.action,
