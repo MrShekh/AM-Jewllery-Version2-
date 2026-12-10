@@ -133,14 +133,17 @@ export async function POST(req: NextRequest) {
         const existingUser = await tx.user.findFirst({
           where: {
             organizationId: invite.organizationId,
-            email: normalizedEmail,
+            email: { equals: normalizedEmail, mode: "insensitive" },
           },
         });
         const saved = existingUser
           ? await tx.user.update({
               where: { id: existingUser.id },
               data: {
+                email: normalizedEmail,
                 passwordHash,
+                role: invite.role,
+                isActive: true,
                 ...(displayName ? { name: displayName } : {}),
               },
             })
@@ -172,6 +175,83 @@ export async function POST(req: NextRequest) {
     }
 
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+
+    if (body?.action === "CREATE_DESIGNER_RESET_INVITE") {
+      const userId = String(body?.userId || "").trim();
+      if (!userId) {
+        return NextResponse.json(
+          { ok: false, error: "userId is required" },
+          { status: 400 }
+        );
+      }
+      const designer = await prisma.user.findFirst({
+        where: {
+          id: userId,
+          organizationId: actor.organizationId,
+          role: "CAD_DESIGNER",
+        },
+      });
+      if (!designer) {
+        return NextResponse.json(
+          { ok: false, error: "CAD Designer not found in this business" },
+          { status: 404 }
+        );
+      }
+      const token = crypto.randomBytes(24).toString("hex");
+      const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+      const invite = await prisma.accountInvitation.create({
+        data: {
+          organizationId: actor.organizationId,
+          token,
+          role: "CAD_DESIGNER",
+          email: designer.email.trim().toLowerCase(),
+          displayName: designer.name,
+          linkedKarigarId: designer.linkedKarigarId,
+          canViewBills: true,
+          expiresAt,
+          createdById: actor.userId,
+        },
+      });
+      return NextResponse.json({
+        ok: true,
+        invitePath: `/invite/${invite.token}`,
+        email: invite.email,
+      });
+    }
+
+    if (body?.action === "SET_DESIGNER_PASSWORD") {
+      const userId = String(body?.userId || "").trim();
+      const password = String(body?.password || "");
+      if (!userId || password.length < 6) {
+        return NextResponse.json(
+          { ok: false, error: "Valid userId and password (min 6 chars) required" },
+          { status: 400 }
+        );
+      }
+      const designer = await prisma.user.findFirst({
+        where: {
+          id: userId,
+          organizationId: actor.organizationId,
+          role: "CAD_DESIGNER",
+        },
+      });
+      if (!designer) {
+        return NextResponse.json(
+          { ok: false, error: "CAD Designer not found in this business" },
+          { status: 404 }
+        );
+      }
+      const passwordHash = await bcrypt.hash(password, 10);
+      await prisma.user.update({
+        where: { id: designer.id },
+        data: { passwordHash, isActive: true },
+      });
+      return NextResponse.json({
+        ok: true,
+        email: designer.email,
+        name: designer.name,
+      });
+    }
 
     if (body?.action === "CREATE_RESET_INVITE") {
       const customerId = String(body?.customerId || "").trim();

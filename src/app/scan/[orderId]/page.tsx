@@ -23,6 +23,7 @@ export default async function QrScanRelayPage({
           bagNumber: result.event.bagNumber,
           orderName: result.event.orderName,
           customerName: result.event.customerName,
+          sheetTitle: result.event.sheetTitle ?? null,
         }}
         initialError=""
       />

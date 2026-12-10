@@ -288,7 +288,7 @@ export const AppShell: React.FC<{
     };
 
     pollQrBridge();
-    const interval = setInterval(pollQrBridge, 2500);
+    const interval = setInterval(pollQrBridge, 6000);
     window.addEventListener("focus", handleVisibilityOrFocus);
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     return () => {

@@ -152,6 +152,44 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
 
+    if (action === "MOVE_TO_SHEET") {
+      const orderIds: string[] = Array.isArray(body.orderIds)
+        ? body.orderIds.map(String).filter(Boolean)
+        : body.orderId
+        ? [String(body.orderId).trim()].filter(Boolean)
+        : [];
+      if (orderIds.length === 0) {
+        throw new ValidationError("orderId or orderIds is required");
+      }
+      const rawTarget =
+        body.targetSheetId === null || body.targetSheetId === undefined
+          ? ""
+          : String(body.targetSheetId).trim();
+      let targetSheetId: string | null = null;
+      if (rawTarget && rawTarget !== "ACTIVE") {
+        const sheet = await prisma.registerSheet.findFirst({
+          where: { id: rawTarget, organizationId: actor.organizationId },
+          select: { id: true },
+        });
+        if (!sheet) {
+          throw new ValidationError("Target sheet folder not found");
+        }
+        targetSheetId = sheet.id;
+      }
+      const updated = await prisma.order.updateMany({
+        where: {
+          id: { in: orderIds },
+          organizationId: actor.organizationId,
+        },
+        data: { registerSheetId: targetSheetId },
+      });
+      return NextResponse.json({
+        ok: true,
+        movedCount: updated.count,
+        targetSheetId,
+      });
+    }
+
     if (action === "MOVE_TO_ACTIVE") {
       const orderId = String(body.orderId || "").trim();
       if (!orderId) {

@@ -33,6 +33,7 @@ interface LossCheckOrder {
     customerName: string;
     customerCode: string;
     purityId: string;
+    sheetTitle?: string | null;
     purityLabel: string;
     karatLabel: string;
     touchPercent: string;
@@ -651,7 +652,16 @@ export default function QrLossCheckerPage() {
                     return (
                       <tr key={b.order.id} className="border-b border-slate-100 font-mono">
                         <td className="p-1.5 font-bold text-blue-800">
-                          #{b.order.bagNumber}
+                          <div>#{b.order.bagNumber}</div>
+                          <span
+                            className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-sans font-semibold border ${
+                              b.order.sheetTitle
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            }`}
+                          >
+                            {b.order.sheetTitle ? `Folder: ${b.order.sheetTitle}` : "Active Sheet"}
+                          </span>
                         </td>
                         <td className="p-1.5 font-sans">{b.order.customerName}</td>
                         <td className="p-1.5 font-sans">{b.order.orderName}</td>

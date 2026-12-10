@@ -9,6 +9,7 @@ export interface ScanResultInfo {
   bagNumber: string;
   orderName: string;
   customerName: string;
+  sheetTitle?: string | null;
 }
 
 interface ScanRelayClientProps {
@@ -50,6 +51,7 @@ export default function ScanRelayClient({
         bagNumber: data.event.bagNumber,
         orderName: data.event.orderName,
         customerName: data.event.customerName,
+        sheetTitle: data.event.sheetTitle ?? null,
       });
       setStatus("SENT");
     } catch (err) {
@@ -98,6 +100,17 @@ export default function ScanRelayClient({
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
                 Customer: {info.customerName}
+              </div>
+              <div className="mt-2">
+                <span
+                  className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                    info.sheetTitle
+                      ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                      : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                  }`}
+                >
+                  {info.sheetTitle ? `Folder: ${info.sheetTitle}` : "Active Sheet"}
+                </span>
               </div>
             </div>
 

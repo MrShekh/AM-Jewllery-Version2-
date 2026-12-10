@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
       },
       include: {
         customer: { select: { id: true, name: true, customerCode: true } },
+        registerSheet: { select: { id: true, title: true } },
         purity: {
           select: {
             id: true,
@@ -73,6 +74,7 @@ export async function GET(req: NextRequest) {
         karatLabel: order.purity.karatLabel,
         touchPercent: touchDisplay,
         status: order.status,
+        sheetTitle: order.registerSheet?.title ?? null,
         totalRawLossWeight: Number(order.totalRawLossWeight).toFixed(3),
         totalFineLossWeight: Number(order.totalFineLossWeight).toFixed(3),
       },

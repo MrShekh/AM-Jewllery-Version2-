@@ -6,6 +6,7 @@ export interface QrScanBridgeEvent {
   bagNumber: string;
   orderName: string;
   customerName: string;
+  sheetTitle?: string | null;
   scannedAt: number;
 }
 
@@ -73,6 +74,9 @@ export async function recordQrScanRelay(
       organizationId: true,
       bagNumber: true,
       orderName: true,
+      registerSheet: {
+        select: { title: true },
+      },
       customer: {
         select: { name: true },
       },
@@ -94,6 +98,7 @@ export async function recordQrScanRelay(
     bagNumber: order.bagNumber,
     orderName: order.orderName,
     customerName: order.customer.name,
+    sheetTitle: order.registerSheet?.title ?? null,
     scannedAt: Date.now(),
   };
 

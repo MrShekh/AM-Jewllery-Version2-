@@ -378,7 +378,7 @@ function ProductionRegisterContent() {
       const qs = new URLSearchParams();
       if (monthKey && monthKey !== "ALL") qs.set("monthKey", monthKey);
       if (debouncedSearch.trim()) qs.set("search", debouncedSearch.trim());
-      if (statusFilter && statusFilter !== "ALL") qs.set("status", statusFilter);
+      qs.set("status", "ALL");
       if (purityFilter && purityFilter !== "ALL")
         qs.set("purityId", purityFilter);
       if (processFilter) qs.set("processType", processFilter);
@@ -475,7 +475,6 @@ function ProductionRegisterContent() {
       orderIdFromUrl,
       monthKey,
       debouncedSearch,
-      statusFilter,
       purityFilter,
       processFilter,
     ]
@@ -1322,12 +1321,24 @@ function ProductionRegisterContent() {
   );
 
   const sheetRows = useMemo(() => {
-    if (activeSheetId === "ALL") return rows;
-    if (activeSheetId === "ACTIVE") {
-      return rows.filter((r) => (r.order.registerSheetId ?? null) === null);
+    const bySheet =
+      activeSheetId === "ALL"
+        ? rows
+        : activeSheetId === "ACTIVE"
+        ? rows.filter((r) => (r.order.registerSheetId ?? null) === null)
+        : rows.filter((r) => r.order.registerSheetId === activeSheetId);
+
+    if (!statusFilter || statusFilter === "ALL") return bySheet;
+    if (statusFilter === "ACTIVE") {
+      return bySheet.filter(
+        (r) =>
+          r.order.status !== "DELIVERED" &&
+          r.order.status !== "CANCELLED" &&
+          r.order.status !== "CANCELLATION_PENDING_RECONCILIATION"
+      );
     }
-    return rows.filter((r) => r.order.registerSheetId === activeSheetId);
-  }, [rows, activeSheetId]);
+    return bySheet.filter((r) => r.order.status === statusFilter);
+  }, [rows, activeSheetId, statusFilter]);
 
   const locationCounts = useMemo(() => {
     const counts = {
@@ -1469,35 +1480,56 @@ function ProductionRegisterContent() {
             >
               #{row.original.order.bagNumber}
             </Link>
-            {row.original.order.registerSheetId && (
-              <button
-                type="button"
-                onClick={async (e) => {
+            {savedSheets.length > 0 && (
+              <select
+                value={row.original.order.registerSheetId || "ACTIVE"}
+                onClick={(e) => e.stopPropagation()}
+                onChange={async (e) => {
                   e.stopPropagation();
+                  const target = e.target.value;
+                  const targetId = target === "ACTIVE" ? null : target;
+                  const targetLabel =
+                    target === "ACTIVE"
+                      ? "Active Sheet"
+                      : savedSheets.find((s) => s.id === target)?.title || "Folder";
                   setActionError(null);
+                  // Optimistic instant UI update
+                  setRows((prev) =>
+                    prev.map((r) =>
+                      r.order.id === row.original.order.id
+                        ? { ...r, order: { ...r.order, registerSheetId: targetId } }
+                        : r
+                    )
+                  );
                   const res = await fetch("/api/orders/sheets", {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                      action: "MOVE_TO_ACTIVE",
+                      action: "MOVE_TO_SHEET",
                       orderId: row.original.order.id,
+                      targetSheetId: target,
                     }),
                   });
                   const d = await res.json();
                   if (!res.ok || !d.ok) {
                     setActionError(d.error || "Failed to move bag");
+                    await loadRegister(true);
                   } else {
                     setActionSuccess(
-                      `Moved Bag #${row.original.order.bagNumber} to Active Sheet.`
+                      `Moved Bag #${row.original.order.bagNumber} to ${targetLabel}.`
                     );
-                    await loadRegister(true);
                   }
                 }}
-                className="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100 cursor-pointer"
-                title="Move this bag back to Active Sheet (zero stock impact)"
+                className="px-1 py-0.5 text-[10px] font-semibold bg-slate-50 text-slate-700 border border-slate-300 rounded hover:border-blue-400 cursor-pointer max-w-[105px]"
+                title="Move this bag to Active Sheet or any saved folder (zero stock impact)"
               >
-                → Active
-              </button>
+                <option value="ACTIVE">Active Sheet</option>
+                {savedSheets.map((sh) => (
+                  <option key={sh.id} value={sh.id}>
+                    {sh.title}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
         ),
@@ -2634,9 +2666,24 @@ function ProductionRegisterContent() {
                   />
                 )}
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 bg-blue-700 text-white font-mono font-bold text-xs rounded-xs">
                       Bag #{selectedOrderRow.order.bagNumber}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 text-[11px] font-bold rounded-xs border ${
+                        selectedOrderRow.order.registerSheetId
+                          ? "bg-amber-50 text-amber-900 border-amber-300"
+                          : "bg-emerald-50 text-emerald-900 border-emerald-300"
+                      }`}
+                    >
+                      {selectedOrderRow.order.registerSheetId
+                        ? `Folder: ${
+                            savedSheets.find(
+                              (s) => s.id === selectedOrderRow.order.registerSheetId
+                            )?.title || "Saved Sheet"
+                          }`
+                        : "Active Sheet"}
                     </span>
                     <h2 className="text-sm font-bold text-slate-900">
                       {selectedOrderRow.order.orderName} •{" "}

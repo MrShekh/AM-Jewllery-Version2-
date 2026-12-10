@@ -190,6 +190,9 @@ export default function AppOrdersManagerPage() {
   const [linkedCustomerUsers, setLinkedCustomerUsers] = useState<
     Array<{ id: string; name: string; email: string; customerId: string | null; isActive: boolean; canViewBills: boolean }>
   >([]);
+  const [cadUsers, setCadUsers] = useState<
+    Array<{ id: string; name: string; email: string; isActive: boolean }>
+  >([]);
   const [customers, setCustomers] = useState<
     Array<{ id: string; customerCode: string; name: string; phone?: string | null; email?: string | null }>
   >([]);
@@ -279,6 +282,7 @@ export default function AppOrdersManagerPage() {
         setCustomers(inv.customers || []);
         setInvitations(inv.invitations || []);
         setLinkedCustomerUsers(inv.linkedCustomerUsers || []);
+        setCadUsers(inv.designers || []);
         setLinkedCustomerIds(
           (inv.linkedCustomerUsers || [])
             .map((u: { customerId?: string | null }) => u.customerId)
@@ -1445,6 +1449,196 @@ export default function AppOrdersManagerPage() {
               {createdInviteUrl && (
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl font-mono break-all">
                   Invite Link: <strong>{createdInviteUrl}</strong>
+                </div>
+              )}
+            </div>
+
+            {/* CAD Designers Accounts & Pending Invites */}
+            <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 space-y-3 text-xs shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-serif font-semibold text-base text-[#0F3D2E]">
+                    CAD Designers ({cadUsers.length})
+                  </h2>
+                  <p className="text-[11px] text-stone-500">
+                    Exact login emails for CAD Designers. Use &ldquo;Set Password&rdquo; or &ldquo;New / Reset Link&rdquo; if a designer cannot log in.
+                  </p>
+                </div>
+              </div>
+
+              {cadUsers.length === 0 &&
+              invitations.filter(
+                (i) =>
+                  i.role === "CAD_DESIGNER" &&
+                  !i.acceptedAt &&
+                  new Date(i.expiresAt).getTime() > Date.now()
+              ).length === 0 ? (
+                <div className="text-xs text-stone-500 p-3 bg-stone-50 rounded-xl border border-stone-200">
+                  No CAD Designers invited yet. Select &ldquo;CAD Designer&rdquo; above to create an invite link.
+                </div>
+              ) : (
+                <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden">
+                  {cadUsers.map((d) => {
+                    const pendingCad = invitations.find(
+                      (i) =>
+                        i.role === "CAD_DESIGNER" &&
+                        i.email.toLowerCase() === d.email.toLowerCase() &&
+                        !i.acceptedAt &&
+                        new Date(i.expiresAt).getTime() > Date.now()
+                    );
+                    const origin =
+                      typeof window !== "undefined" ? window.location.origin : "";
+                    const pendingUrl = pendingCad
+                      ? `${origin}/invite/${pendingCad.token}`
+                      : "";
+                    return (
+                      <div
+                        key={d.id}
+                        className="p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-stone-50/60"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-stone-900">
+                            {d.name}{" "}
+                            <span
+                              className={`ml-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                d.isActive
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-red-50 text-red-700 border border-red-200"
+                              }`}
+                            >
+                              {d.isActive ? "Active" : "Inactive"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-stone-600">
+                            {d.email}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const newPwd = window.prompt(
+                                `Set new login password for ${d.name} (${d.email}) — minimum 6 characters:`
+                              );
+                              if (newPwd === null) return;
+                              if (newPwd.length < 6) {
+                                setError("Password must be at least 6 characters.");
+                                return;
+                              }
+                              setError(null);
+                              const res = await fetch("/api/invitations", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "SET_DESIGNER_PASSWORD",
+                                  userId: d.id,
+                                  password: newPwd,
+                                }),
+                              });
+                              const resp = await res.json();
+                              if (!res.ok || !resp.ok) {
+                                setError(resp.error || "Failed to set password");
+                                return;
+                              }
+                              setMessage(
+                                `Password updated for ${d.name}. Login email: ${d.email}`
+                              );
+                              await reloadInvites();
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-800 font-semibold text-[11px] cursor-pointer"
+                          >
+                            Set Password
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              const res = await fetch("/api/invitations", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "CREATE_DESIGNER_RESET_INVITE",
+                                  userId: d.id,
+                                }),
+                              });
+                              const resp = await res.json();
+                              if (!res.ok || !resp.ok) {
+                                setError(resp.error || "Failed to generate reset link");
+                                return;
+                              }
+                              const full =
+                                typeof window !== "undefined"
+                                  ? `${window.location.origin}${resp.invitePath}`
+                                  : resp.invitePath;
+                              setCreatedInviteUrl(full);
+                              setMessage(`Reset invite link generated for ${d.name} (${d.email}).`);
+                              await reloadInvites();
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-[11px] cursor-pointer"
+                          >
+                            New / Reset Link
+                          </button>
+                          {pendingCad && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(pendingUrl);
+                                setCopiedToken(pendingCad.token);
+                                setTimeout(() => setCopiedToken(null), 2000);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 font-medium text-[11px] cursor-pointer"
+                            >
+                              {copiedToken === pendingCad.token ? "Copied!" : "Copy Pending Link"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {invitations
+                    .filter(
+                      (i) =>
+                        i.role === "CAD_DESIGNER" &&
+                        !i.acceptedAt &&
+                        new Date(i.expiresAt).getTime() > Date.now() &&
+                        !cadUsers.some(
+                          (d) => d.email.toLowerCase() === i.email.toLowerCase()
+                        )
+                    )
+                    .map((i) => {
+                      const origin =
+                        typeof window !== "undefined" ? window.location.origin : "";
+                      const inviteUrl = `${origin}/invite/${i.token}`;
+                      return (
+                        <div
+                          key={i.id}
+                          className="p-3 flex flex-wrap items-center justify-between gap-2 bg-amber-50/40"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-stone-900">
+                              {i.displayName}{" "}
+                              <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-200">
+                                Pending Acceptance
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono text-stone-600">
+                              {i.email}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(inviteUrl);
+                              setCopiedToken(i.token);
+                              setTimeout(() => setCopiedToken(null), 2000);
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 font-medium text-[11px] cursor-pointer"
+                          >
+                            {copiedToken === i.token ? "Copied!" : "Copy Invite Link"}
+                          </button>
+                        </div>
+                      );
+                    })}
                 </div>
               )}
             </div>

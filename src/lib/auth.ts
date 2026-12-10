@@ -88,7 +88,7 @@ export async function authenticateAndCreateSession(
   const normalizedEmail = raw.toLowerCase();
   const digitsOnly = raw.replace(/\D/g, "");
 
-  const user = await prisma.user.findFirst({
+  const users = await prisma.user.findMany({
     where: raw.includes("@")
       ? {
           email: { equals: normalizedEmail, mode: "insensitive" },
@@ -107,16 +107,23 @@ export async function authenticateAndCreateSession(
     orderBy: [{ canViewBills: "desc" }, { createdAt: "asc" }],
   });
 
-  if (!user) {
+  if (users.length === 0) {
     throw new UnauthorizedError("Invalid email/phone or password");
   }
 
-  const validPassword = await bcrypt.compare(password, user.passwordHash);
-  if (!validPassword) {
+  let matchedUser: (typeof users)[number] | null = null;
+  for (const candidate of users) {
+    if (await bcrypt.compare(password, candidate.passwordHash)) {
+      matchedUser = candidate;
+      break;
+    }
+  }
+
+  if (!matchedUser) {
     throw new UnauthorizedError("Invalid email/phone or password");
   }
 
-  return issueSessionForUser(user, meta);
+  return issueSessionForUser(matchedUser, meta);
 }
 
 export async function getCurrentActor(): Promise<ActorContext | null> {
