@@ -399,7 +399,8 @@ function ProductionRegisterContent() {
           ok?: boolean;
           rows?: RegisterOrderRow[];
           availableMonths?: string[];
-        }>(ordersUrl, { force }),
+          error?: string;
+        }>(ordersUrl, { force: true }),
         fetchCachedJson<{ ok?: boolean; karigars?: KarigarOption[] }>(
           "/api/karigars",
           { ttlMs: 300_000 }
@@ -446,6 +447,8 @@ function ProductionRegisterContent() {
       if (ordData.ok && ordData.rows) {
         setRows(ordData.rows);
         setAvailableMonths(ordData.availableMonths || []);
+      } else if (ordData.error) {
+        setActionError(ordData.error);
       }
       if (karData.ok && karData.karigars) {
         setKarigars(karData.karigars);
@@ -2418,7 +2421,10 @@ function ProductionRegisterContent() {
             </span>
             <button
               type="button"
-              onClick={() => setActiveSheetId("ACTIVE")}
+              onClick={() => {
+                setActiveSheetId("ACTIVE");
+                setLocationFilter("ALL");
+              }}
               className={`px-2.5 py-1 rounded-xs font-semibold cursor-pointer ${
                 activeSheetId === "ACTIVE"
                   ? "bg-blue-700 text-white"
@@ -2431,7 +2437,11 @@ function ProductionRegisterContent() {
               <button
                 key={sh.id}
                 type="button"
-                onClick={() => setActiveSheetId(sh.id)}
+                onClick={() => {
+                  setActiveSheetId(sh.id);
+                  setStatusFilter("ALL");
+                  setLocationFilter("ALL");
+                }}
                 className={`px-2.5 py-1 rounded-xs font-semibold cursor-pointer ${
                   activeSheetId === sh.id
                     ? "bg-emerald-700 text-white"
@@ -2445,7 +2455,11 @@ function ProductionRegisterContent() {
             {savedSheets.length > 0 && (
               <button
                 type="button"
-                onClick={() => setActiveSheetId("ALL")}
+                onClick={() => {
+                  setActiveSheetId("ALL");
+                  setStatusFilter("ALL");
+                  setLocationFilter("ALL");
+                }}
                 className={`px-2.5 py-1 rounded-xs font-semibold cursor-pointer ${
                   activeSheetId === "ALL"
                     ? "bg-slate-800 text-white"
