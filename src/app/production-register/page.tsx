@@ -80,6 +80,7 @@ interface RegisterOrderRow {
     status: string;
     deliveryStatus?: string;
     billingStatus?: string;
+    registerSheetId?: string | null;
     initialIssuedMetalWeight: string;
     retainedStoneWeight: string;
     finishedGrossWeight: string | null;
@@ -381,7 +382,7 @@ function ProductionRegisterContent() {
       if (purityFilter && purityFilter !== "ALL")
         qs.set("purityId", purityFilter);
       if (processFilter) qs.set("processType", processFilter);
-      if (activeSheetId) qs.set("sheetId", activeSheetId);
+      qs.set("sheetId", "ALL");
 
       const ordersUrl = `/api/orders?${qs.toString()}`;
 
@@ -477,7 +478,6 @@ function ProductionRegisterContent() {
       statusFilter,
       purityFilter,
       processFilter,
-      activeSheetId,
     ]
   );
 
@@ -1321,9 +1321,17 @@ function ProductionRegisterContent() {
     [jobCardTracking]
   );
 
+  const sheetRows = useMemo(() => {
+    if (activeSheetId === "ALL") return rows;
+    if (activeSheetId === "ACTIVE") {
+      return rows.filter((r) => (r.order.registerSheetId ?? null) === null);
+    }
+    return rows.filter((r) => r.order.registerSheetId === activeSheetId);
+  }, [rows, activeSheetId]);
+
   const locationCounts = useMemo(() => {
     const counts = {
-      ALL: rows.length,
+      ALL: sheetRows.length,
       NOT_PRINTED: 0,
       PRINTED: 0,
       CAD_DESIGNER: 0,
@@ -1334,7 +1342,7 @@ function ProductionRegisterContent() {
       COMPLETED: 0,
       DELIVERED: 0,
     };
-    for (const r of rows) {
+    for (const r of sheetRows) {
       if (getEffectivePrintCount(r) > 0) counts.PRINTED += 1;
       else counts.NOT_PRINTED += 1;
       const loc = getOrderLocation(r);
@@ -1343,18 +1351,18 @@ function ProductionRegisterContent() {
       }
     }
     return counts;
-  }, [rows, getEffectivePrintCount, getOrderLocation]);
+  }, [sheetRows, getEffectivePrintCount, getOrderLocation]);
 
   const displayRows = useMemo(() => {
-    if (locationFilter === "ALL") return rows;
+    if (locationFilter === "ALL") return sheetRows;
     if (locationFilter === "NOT_PRINTED") {
-      return rows.filter((r) => getEffectivePrintCount(r) === 0);
+      return sheetRows.filter((r) => getEffectivePrintCount(r) === 0);
     }
     if (locationFilter === "PRINTED") {
-      return rows.filter((r) => getEffectivePrintCount(r) > 0);
+      return sheetRows.filter((r) => getEffectivePrintCount(r) > 0);
     }
-    return rows.filter((r) => getOrderLocation(r).type === locationFilter);
-  }, [rows, locationFilter, getEffectivePrintCount, getOrderLocation]);
+    return sheetRows.filter((r) => getOrderLocation(r).type === locationFilter);
+  }, [sheetRows, locationFilter, getEffectivePrintCount, getOrderLocation]);
 
   const markOrdersPrinted = useCallback(async (orderIds: string[]) => {
     if (orderIds.length === 0) return;
