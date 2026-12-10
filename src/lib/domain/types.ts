@@ -7,7 +7,8 @@ export type ProcessType =
   | "FREE_POLISH"
   | "SETTING"
   | "NOKSI"
-  | "FINAL_POLISH";
+  | "FINAL_POLISH"
+  | "REPAIRING";
 
 export const CANONICAL_PROCESS_SEQUENCE: readonly ProcessType[] = [
   "FILING",
@@ -15,6 +16,7 @@ export const CANONICAL_PROCESS_SEQUENCE: readonly ProcessType[] = [
   "SETTING",
   "NOKSI",
   "FINAL_POLISH",
+  "REPAIRING",
 ] as const;
 
 export const PROCESS_DISPLAY_LABELS: Record<ProcessType, string> = {
@@ -23,6 +25,7 @@ export const PROCESS_DISPLAY_LABELS: Record<ProcessType, string> = {
   SETTING: "Setting",
   NOKSI: "Noksi",
   FINAL_POLISH: "Final Polish",
+  REPAIRING: "Repairing",
 };
 
 export type OrderStatus =
@@ -286,6 +289,10 @@ export interface ProcessVisitEntity {
   rawLossWeight: Decimal;
   touchSnapshot: Decimal;
   fineLossWeight: Decimal;
+  lastWeighedMetalWeight?: Decimal;
+  extraGoldAddedWeight?: Decimal;
+  isPieceSplit?: boolean;
+  heldByAdmin?: boolean;
   notes: string | null;
   idempotencyKey: string;
   createdById: string;

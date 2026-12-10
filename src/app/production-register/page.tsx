@@ -1451,9 +1451,12 @@ function ProductionRegisterContent() {
         id: "bagNumber",
         header: "Bag #",
         cell: ({ row }) => (
-          <div className="font-mono font-bold text-blue-800">
+          <Link
+            href={`/orders/${row.original.order.id}`}
+            className="font-mono font-bold text-blue-800 hover:underline"
+          >
             #{row.original.order.bagNumber}
-          </div>
+          </Link>
         ),
       },
       {

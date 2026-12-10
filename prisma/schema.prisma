@@ -20,6 +20,7 @@ enum ProcessType {
   SETTING
   NOKSI
   FINAL_POLISH
+  REPAIRING
 }
 
 enum OrderStatus {
@@ -473,6 +474,7 @@ model Order {
   requestBagLinks      RequestBagLink[]
   cadAssignment        OrderCadAssignment?
   scheduleMeta         OrderScheduleMeta?
+  processCheckpoints   ProcessCheckpoint[]
 
   @@unique([organizationId, bagNumber])
   @@index([organizationId, status])
@@ -548,7 +550,7 @@ model OrderProcess {
   journalTransactions   JournalTransaction[]
   journalLines          JournalLine[]
 
-  @@unique([orderId, processType])
+  @@index([orderId, processType])
   @@index([organizationId, orderId])
 }
 
@@ -579,6 +581,10 @@ model ProcessVisit {
   rawLossWeight          Decimal            @default(0) @db.Decimal(18, 6)
   touchSnapshot          Decimal            @db.Decimal(8, 4)
   fineLossWeight         Decimal            @default(0) @db.Decimal(18, 6)
+  lastWeighedMetalWeight Decimal            @default(0) @db.Decimal(18, 6)
+  extraGoldAddedWeight   Decimal            @default(0) @db.Decimal(18, 6)
+  isPieceSplit           Boolean            @default(false)
+  heldByAdmin            Boolean            @default(false)
   notes                  String?
   idempotencyKey         String             @unique
   createdById            String
@@ -589,9 +595,37 @@ model ProcessVisit {
   stoneComponentEntries StoneComponentEntry[]
   processLossRecords    ProcessLossRecord[]
   journalTransactions   JournalTransaction[]
+  checkpoints           ProcessCheckpoint[]
 
   @@index([organizationId, orderId])
   @@index([orderProcessId])
+}
+
+model ProcessCheckpoint {
+  id                       String       @id @default(cuid())
+  organizationId           String
+  orderId                  String
+  order                    Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderProcessId           String
+  processVisitId           String
+  processVisit             ProcessVisit @relation(fields: [processVisitId], references: [id], onDelete: Cascade)
+  karigarId                String
+  businessDate             DateTime
+  previousMetalWeight      Decimal      @db.Decimal(18, 6)
+  extraGoldAddedWeight     Decimal      @default(0) @db.Decimal(18, 6)
+  extraMetalReturnedWeight Decimal      @default(0) @db.Decimal(18, 6)
+  weighedMetalWeight       Decimal      @db.Decimal(18, 6)
+  weighedStoneWeight       Decimal      @default(0) @db.Decimal(18, 6)
+  newlyRecordedLossWeight  Decimal      @default(0) @db.Decimal(18, 6)
+  heldByAdminAfterWeigh    Boolean      @default(false)
+  notes                    String?
+  idempotencyKey           String       @unique
+  createdById              String
+  createdAt                DateTime     @default(now())
+
+  @@index([organizationId, orderId])
+  @@index([processVisitId])
+  @@index([organizationId, karigarId])
 }
 
 model MetalMovement {
