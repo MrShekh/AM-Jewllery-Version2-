@@ -73,7 +73,12 @@ export default function AcceptInvitePage() {
         setError(data.error || "Could not activate account");
         return;
       }
-      router.push("/login");
+      const targetEmail = data.email || invite?.email || "";
+      router.push(
+        targetEmail
+          ? `/login?email=${encodeURIComponent(targetEmail)}`
+          : "/login"
+      );
     } finally {
       setSubmitting(false);
     }
@@ -115,7 +120,7 @@ export default function AcceptInvitePage() {
               </button>
             </div>
           ) : invite ? (
-            <form onSubmit={handleAccept} className="space-y-3">
+            <form onSubmit={handleAccept} autoComplete="off" className="space-y-3">
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1 overflow-hidden">
                 <div>
                   <span className="text-slate-500">Business:</span>{" "}
@@ -152,6 +157,7 @@ export default function AcceptInvitePage() {
                 <input
                   type="text"
                   required
+                  autoComplete="off"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
@@ -166,6 +172,7 @@ export default function AcceptInvitePage() {
                     type={showPassword ? "text" : "password"}
                     required
                     minLength={6}
+                    autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full px-3 py-2 pr-10 text-sm border border-slate-300 rounded-md"
@@ -189,6 +196,7 @@ export default function AcceptInvitePage() {
                     type={showConfirmPassword ? "text" : "password"}
                     required
                     minLength={6}
+                    autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     className="w-full px-3 py-2 pr-10 text-sm border border-slate-300 rounded-md"

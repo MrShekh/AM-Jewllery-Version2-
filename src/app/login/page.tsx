@@ -331,6 +331,7 @@ function LoginFormContent() {
                     type="text"
                     required
                     autoFocus
+                    autoComplete={rawEmailParam ? "off" : "username"}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Email or 10-digit phone"
@@ -348,6 +349,7 @@ function LoginFormContent() {
                   <input
                     type={showPassword ? "text" : "password"}
                     required
+                    autoComplete={rawEmailParam ? "new-password" : "current-password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
