@@ -5,6 +5,7 @@ import {
   getLatestQrScanEvent,
   globalForQrBridge,
   recordQrScanRelay,
+  resolveQrTargetLocally,
   type QrScanBridgeEvent,
 } from "@/lib/qr-bridge";
 
@@ -111,6 +112,23 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const rawTarget = String(body.target || body.orderId || "").trim();
+    const localOnly = Boolean(body?.localOnly);
+
+    if (localOnly) {
+      const result = await resolveQrTargetLocally(rawTarget);
+      if (!result.ok) {
+        return NextResponse.json(
+          { ok: false, error: result.error },
+          { status: result.status }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        event: result.event,
+        localOnly: true,
+      });
+    }
+
     const result = await recordQrScanRelay(rawTarget);
 
     if (!result.ok) {

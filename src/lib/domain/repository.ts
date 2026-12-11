@@ -423,6 +423,9 @@ export interface ErpRepository {
   runInTransaction<T>(
     fn: (tx: ErpTransactionContext) => Promise<T>
   ): Promise<T>;
+  runReadOnly<T>(
+    fn: (tx: ErpTransactionContext) => Promise<T>
+  ): Promise<T>;
 }
 
 interface StoreSnapshot {
@@ -564,6 +567,12 @@ export class InMemoryTransactionalRepository implements ErpRepository {
     } finally {
       release();
     }
+  }
+
+  public async runReadOnly<T>(
+    fn: (tx: ErpTransactionContext) => Promise<T>
+  ): Promise<T> {
+    return this.runInTransaction(fn);
   }
 
   private createContext(s: StoreSnapshot): ErpTransactionContext {

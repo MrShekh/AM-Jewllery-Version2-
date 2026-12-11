@@ -66,6 +66,7 @@ export const AppShell: React.FC<{
   const streamRef = useRef<MediaStream | null>(null);
   const mountedAtRef = useRef<number>(Date.now());
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const handleResolveRef = useRef<(rawValue: string) => Promise<void>>(async () => {});
 
   useEffect(() => {
     installMutationCacheInvalidator();
@@ -76,52 +77,133 @@ export const AppShell: React.FC<{
     }
   }, [actor.role, router]);
 
-  // Global USB / Bluetooth 2D QR Scanner (keyboard-wedge) listener — works from any screen
+  // Global USB / Bluetooth 2D QR Scanner (keyboard-wedge) listener — works from any screen,
+  // even when a weight/text/search input field is currently focused (restores pre-scan input value).
   useEffect(() => {
     let buffer = "";
     let lastKeyTime = 0;
+    let burstTarget: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null = null;
+    let preBurstValue = "";
+    let interceptingInputBurst = false;
+
+    const MODIFIER_KEYS = new Set([
+      "Shift",
+      "Control",
+      "Alt",
+      "Meta",
+      "CapsLock",
+      "NumLock",
+      "ScrollLock",
+    ]);
+
+    const looksLikeQrPrefix = (buf: string) =>
+      buf.length >= 4 &&
+      (/^(https?:|http|\/scan|\/stock\/scan|bag-)/i.test(buf) ||
+        /\/scan\//i.test(buf) ||
+        /\/stock\/scan\//i.test(buf) ||
+        /[?&]order=/i.test(buf));
+
+    const isCompleteQrPayload = (buf: string) =>
+      buf.length >= 3 &&
+      (/\/scan\//i.test(buf) ||
+        /\/stock\/scan\//i.test(buf) ||
+        /^bag-/i.test(buf) ||
+        /[?&]order=/i.test(buf));
+
+    const restoreElementValue = (
+      el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null,
+      val: string
+    ) => {
+      if (!el || el.tagName.toLowerCase() === "select") return;
+      if (el.value === val) return;
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) {
+        setter.call(el, val);
+      } else {
+        el.value = val;
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    const resetBurst = () => {
+      buffer = "";
+      burstTarget = null;
+      preBurstValue = "";
+      interceptingInputBurst = false;
+    };
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (
-        tag === "input" ||
-        tag === "textarea" ||
-        tag === "select" ||
-        target?.isContentEditable
-      ) {
+      if (MODIFIER_KEYS.has(e.key)) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
 
+      const rawTarget = e.target as HTMLElement | null;
+      if (rawTarget?.isContentEditable) {
+        return;
+      }
+
+      const tag = rawTarget?.tagName?.toLowerCase();
+      const isFormField =
+        tag === "input" || tag === "textarea" || tag === "select";
+      const formEl = isFormField
+        ? (rawTarget as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)
+        : null;
+
       const now = Date.now();
-      if (now - lastKeyTime > 120) {
+      const timeoutMs = isFormField ? 85 : 120;
+      if (now - lastKeyTime > timeoutMs || (isFormField && formEl !== burstTarget)) {
         buffer = "";
+        burstTarget = formEl;
+        preBurstValue = formEl && tag !== "select" ? formEl.value : "";
+        interceptingInputBurst = false;
       }
       lastKeyTime = now;
 
       if (e.key === "Enter") {
         const scanned = buffer.trim();
-        buffer = "";
-        if (
-          scanned.length >= 3 &&
-          (/\/scan\//i.test(scanned) ||
-            /^bag-/i.test(scanned) ||
-            /[?&]order=/i.test(scanned))
-        ) {
+        const savedTarget = burstTarget;
+        const savedValue = preBurstValue;
+        const matched = isCompleteQrPayload(scanned);
+        resetBurst();
+        if (matched) {
           e.preventDefault();
-          void handleResolveQrOrBagInput(scanned);
+          e.stopPropagation();
+          if (savedTarget && savedTarget.tagName.toLowerCase() !== "select") {
+            restoreElementValue(savedTarget, savedValue);
+            savedTarget.blur();
+          }
+          void handleResolveRef.current(scanned);
         }
         return;
       }
 
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key.length === 1) {
         buffer += e.key;
+        if (isFormField) {
+          if (!interceptingInputBurst && looksLikeQrPrefix(buffer)) {
+            interceptingInputBurst = true;
+            e.preventDefault();
+            e.stopPropagation();
+            if (burstTarget && tag !== "select") {
+              restoreElementValue(burstTarget, preBurstValue);
+            }
+          } else if (interceptingInputBurst) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }
       }
     };
 
-    window.addEventListener("keydown", handleGlobalKeyDown);
-    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    window.addEventListener("keydown", handleGlobalKeyDown, true);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown, true);
   }, []);
 
   useEffect(() => {
@@ -455,10 +537,10 @@ export const AppShell: React.FC<{
     const res = await fetch("/api/qr-bridge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target }),
+      body: JSON.stringify({ target, localOnly: true }),
     });
     const data = await res.json();
-    if (!res.ok || !data.ok) {
+    if (!res.ok || !data.ok || !data.event) {
       setScannerError(data.error || "No matching bag/order found.");
       return;
     }
@@ -470,7 +552,23 @@ export const AppShell: React.FC<{
     }
     setManualBagOrQrInput("");
     setScannerModalOpen(false);
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("am_v2_last_qr_scan_id", data.event.scanId);
+    }
+    setScanBanner(
+      `Opened Bag #${data.event.bagNumber} (${data.event.orderName})${
+        data.event.sheetTitle ? ` · Folder: ${data.event.sheetTitle}` : ""
+      }`
+    );
+    setTimeout(() => {
+      setScanBanner(null);
+    }, 4500);
+    router.push(
+      `/production-register?order=${encodeURIComponent(data.event.orderId)}&scanned=${encodeURIComponent(data.event.scanId)}`
+    );
   }
+
+  handleResolveRef.current = handleResolveQrOrBagInput;
 
   async function handleLogout() {
     clearAllClientCache();

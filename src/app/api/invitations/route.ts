@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
     }
 
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
-    const [invitations, designers, customers, linkedCustomerUsers] =
+    const [invitations, designers, customers, linkedCustomerUsers, teamUsers] =
       await Promise.all([
         prisma.accountInvitation.findMany({
           where: { organizationId: actor.organizationId },
@@ -88,6 +88,21 @@ export async function GET(req: NextRequest) {
           },
           select: { id: true, name: true, email: true, customerId: true, isActive: true, canViewBills: true },
         }),
+        prisma.user.findMany({
+          where: {
+            organizationId: actor.organizationId,
+            role: { in: ["OWNER_ADMIN", "OPERATOR"] },
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            isActive: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "asc" },
+        }),
       ]);
 
     return NextResponse.json({
@@ -96,6 +111,7 @@ export async function GET(req: NextRequest) {
       designers,
       customers,
       linkedCustomerUsers,
+      teamUsers,
     });
   } catch (err) {
     return handleApiError(err);
@@ -175,6 +191,151 @@ export async function POST(req: NextRequest) {
     }
 
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+
+    if (body?.action === "CREATE_TEAM_USER") {
+      if (actor.role !== "OWNER_ADMIN") {
+        return NextResponse.json(
+          { ok: false, error: "Only Owner/Admin can create manager logins" },
+          { status: 403 }
+        );
+      }
+      const name = String(body?.name || "").trim();
+      const email = String(body?.email || "").trim().toLowerCase();
+      const password = String(body?.password || "");
+      const requestedRole = String(body?.role || "OWNER_ADMIN").trim();
+      const role = requestedRole === "OPERATOR" ? "OPERATOR" : "OWNER_ADMIN";
+
+      if (!name || !email || password.length < 6) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Name, email, and password (min 6 characters) are required",
+          },
+          { status: 400 }
+        );
+      }
+
+      const existing = await prisma.user.findFirst({
+        where: {
+          organizationId: actor.organizationId,
+          email: { equals: email, mode: "insensitive" },
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        return NextResponse.json(
+          { ok: false, error: `A user with email "${email}" already exists` },
+          { status: 409 }
+        );
+      }
+
+      const passwordHash = await bcrypt.hash(password, 10);
+      const created = await prisma.user.create({
+        data: {
+          organizationId: actor.organizationId,
+          name,
+          email,
+          passwordHash,
+          role,
+          isActive: true,
+          canViewBills: true,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          isActive: true,
+          createdAt: true,
+        },
+      });
+
+      return NextResponse.json({ ok: true, user: created });
+    }
+
+    if (body?.action === "SET_TEAM_PASSWORD") {
+      if (actor.role !== "OWNER_ADMIN") {
+        return NextResponse.json(
+          { ok: false, error: "Only Owner/Admin can update manager passwords" },
+          { status: 403 }
+        );
+      }
+      const userId = String(body?.userId || "").trim();
+      const password = String(body?.password || "");
+      if (!userId || password.length < 6) {
+        return NextResponse.json(
+          { ok: false, error: "Valid userId and password (min 6 chars) required" },
+          { status: 400 }
+        );
+      }
+      const targetUser = await prisma.user.findFirst({
+        where: {
+          id: userId,
+          organizationId: actor.organizationId,
+          role: { in: ["OWNER_ADMIN", "OPERATOR"] },
+        },
+      });
+      if (!targetUser) {
+        return NextResponse.json(
+          { ok: false, error: "Admin/Manager login not found in this business" },
+          { status: 404 }
+        );
+      }
+      const passwordHash = await bcrypt.hash(password, 10);
+      await prisma.user.update({
+        where: { id: targetUser.id },
+        data: { passwordHash, isActive: true },
+      });
+      return NextResponse.json({
+        ok: true,
+        email: targetUser.email,
+        name: targetUser.name,
+      });
+    }
+
+    if (body?.action === "TOGGLE_TEAM_ACTIVE") {
+      if (actor.role !== "OWNER_ADMIN") {
+        return NextResponse.json(
+          { ok: false, error: "Only Owner/Admin can enable or disable logins" },
+          { status: 403 }
+        );
+      }
+      const userId = String(body?.userId || "").trim();
+      const isActive = Boolean(body?.isActive);
+      if (!userId) {
+        return NextResponse.json(
+          { ok: false, error: "userId is required" },
+          { status: 400 }
+        );
+      }
+      if (userId === actor.userId && !isActive) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "You cannot deactivate your own active admin account",
+          },
+          { status: 400 }
+        );
+      }
+      const targetUser = await prisma.user.findFirst({
+        where: {
+          id: userId,
+          organizationId: actor.organizationId,
+          role: { in: ["OWNER_ADMIN", "OPERATOR"] },
+        },
+      });
+      if (!targetUser) {
+        return NextResponse.json(
+          { ok: false, error: "Admin/Manager login not found in this business" },
+          { status: 404 }
+        );
+      }
+      await prisma.user.update({
+        where: { id: targetUser.id },
+        data: { isActive },
+      });
+      return NextResponse.json({ ok: true, userId, isActive });
+    }
 
     if (body?.action === "CREATE_DESIGNER_RESET_INVITE") {
       const userId = String(body?.userId || "").trim();

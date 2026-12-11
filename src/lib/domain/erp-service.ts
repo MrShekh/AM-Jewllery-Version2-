@@ -502,7 +502,7 @@ export class ErpDomainService {
 
   public async listPurities(actor: ActorContext): Promise<PurityEntity[]> {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction((tx) =>
+    return this.repo.runReadOnly((tx) =>
       tx.listPurities(validActor.organizationId)
     );
   }
@@ -804,7 +804,7 @@ export class ErpDomainService {
     >
   > {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [txs, purities, karigars, orders] = await Promise.all([
         tx.listJournalTransactions(validActor.organizationId),
         tx.listPurities(validActor.organizationId),
@@ -1026,7 +1026,7 @@ export class ErpDomainService {
     search?: string
   ): Promise<CustomerEntity[]> {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const all = await tx.listCustomers(validActor.organizationId);
       if (!search || !search.trim()) return all;
       const q = search.trim().toLowerCase();
@@ -1093,7 +1093,7 @@ export class ErpDomainService {
     search?: string
   ): Promise<KarigarEntity[]> {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const all = await tx.listKarigars(validActor.organizationId);
       if (!search || !search.trim()) return all;
       const q = search.trim().toLowerCase();
@@ -4714,7 +4714,7 @@ export class ErpDomainService {
   ): Promise<DailyReconciliationReport> {
     const validActor = this.assertAuthenticated(actor);
 
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [purities, accounts, lines, karigars, lossRecords] =
         await Promise.all([
           tx.listPurities(validActor.organizationId),
@@ -4917,7 +4917,7 @@ export class ErpDomainService {
   ) {
     const validActor = this.assertAuthenticated(actor);
 
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [
         orders,
         customers,
@@ -6978,7 +6978,7 @@ export class ErpDomainService {
   ) {
     const validActor = this.assertAuthenticated(actor);
 
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [
         karigars,
         purities,
@@ -7679,7 +7679,7 @@ export class ErpDomainService {
 
   public async getCustomerFineReceiptConvention(actor: ActorContext) {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const { config, purity, account } =
         await this.resolveFineAccountAndConvention(
           tx,
@@ -10031,7 +10031,7 @@ export class ErpDomainService {
     }
   ) {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const customer = await tx.getCustomerById(
         validActor.organizationId,
         input.customerId
@@ -11809,7 +11809,7 @@ export class ErpDomainService {
   ) {
     const validActor = this.assertAuthenticated(actor);
 
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [
         customers,
         orders,
@@ -12137,7 +12137,7 @@ export class ErpDomainService {
   ) {
     const validActor = this.assertAuthenticated(actor);
 
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const customer = await tx.getCustomerById(
         validActor.organizationId,
         customerId
@@ -13366,7 +13366,7 @@ export class ErpDomainService {
 
   public async listStockSales(actor: ActorContext) {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [sales, purities] = await Promise.all([
         tx.listStockSales(validActor.organizationId),
         tx.listPurities(validActor.organizationId),
@@ -13608,7 +13608,7 @@ export class ErpDomainService {
 
   public async listStockConversions(actor: ActorContext) {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [conversions, purities] = await Promise.all([
         tx.listStockConversions(validActor.organizationId),
         tx.listPurities(validActor.organizationId),
@@ -13652,7 +13652,7 @@ export class ErpDomainService {
     if (sourceWeight.lte(ZERO)) {
       throw new ValidationError("Source weight must be > 0");
     }
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [src, tgt] = await Promise.all([
         tx.getPurityById(validActor.organizationId, input.sourcePurityId),
         tx.getPurityById(validActor.organizationId, input.targetPurityId),
@@ -14018,7 +14018,7 @@ export class ErpDomainService {
     customerId: string
   ) {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const customer = await tx.getCustomerById(
         validActor.organizationId,
         customerId
@@ -14169,7 +14169,7 @@ export class ErpDomainService {
   }
 
   public async getPublicSharedBill(token: string) {
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const share = await tx.getBillShareTokenByToken(token);
       if (!share || share.isRevoked) {
         throw new NotFoundError("Shared bill link is invalid or revoked");
@@ -14206,7 +14206,7 @@ export class ErpDomainService {
 
   public async getDashboardSummary(actor: ActorContext) {
     const validActor = this.assertAuthenticated(actor);
-    return this.repo.runInTransaction(async (tx) => {
+    return this.repo.runReadOnly(async (tx) => {
       const [
         purities,
         accounts,

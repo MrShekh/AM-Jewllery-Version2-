@@ -45,10 +45,10 @@ export async function getLatestQrScanEvent(): Promise<QrScanBridgeEvent | null> 
   return null;
 }
 
-export async function recordQrScanRelay(
+export async function resolveQrTargetLocally(
   rawTarget: string
 ): Promise<
-  | { ok: true; event: QrScanBridgeEvent }
+  | { ok: true; event: QrScanBridgeEvent; organizationId: string }
   | { ok: false; status: number; error: string }
 > {
   const trimmed = rawTarget.trim();
@@ -102,16 +102,31 @@ export async function recordQrScanRelay(
     scannedAt: Date.now(),
   };
 
+  return { ok: true, event, organizationId: order.organizationId };
+}
+
+export async function recordQrScanRelay(
+  rawTarget: string
+): Promise<
+  | { ok: true; event: QrScanBridgeEvent }
+  | { ok: false; status: number; error: string }
+> {
+  const resolved = await resolveQrTargetLocally(rawTarget);
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  const { event, organizationId } = resolved;
   globalForQrBridge.latestQrScanEvent = event;
 
   // Persist to Neon PostgreSQL so Vercel serverless instances share phone-to-laptop scans
   await prisma.auditEvent.create({
     data: {
-      organizationId: order.organizationId,
+      organizationId,
       entityType: "QR_SCAN_BRIDGE",
-      entityId: order.id,
+      entityId: event.orderId,
       action: "QR_SCAN_RELAY",
-      summary: `QR scan relay for Bag #${order.bagNumber}`,
+      summary: `QR scan relay for Bag #${event.bagNumber}`,
       metadataJson: JSON.stringify(event),
     },
   });

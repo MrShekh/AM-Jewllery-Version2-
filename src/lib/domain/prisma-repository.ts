@@ -397,6 +397,15 @@ export class PrismaErpRepository implements ErpRepository {
     throw new Error("Transaction exceeded maximum serialization retries");
   }
 
+  public async runReadOnly<T>(
+    fn: (tx: ErpTransactionContext) => Promise<T>
+  ): Promise<T> {
+    const ctx = this.createContext(
+      this.client as unknown as Prisma.TransactionClient
+    );
+    return fn(ctx);
+  }
+
   private createContext(
     ptx: Prisma.TransactionClient
   ): ErpTransactionContext {

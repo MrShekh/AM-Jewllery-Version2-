@@ -193,6 +193,14 @@ export default function AppOrdersManagerPage() {
   const [cadUsers, setCadUsers] = useState<
     Array<{ id: string; name: string; email: string; isActive: boolean }>
   >([]);
+  const [teamUsers, setTeamUsers] = useState<
+    Array<{ id: string; name: string; email: string; role: string; isActive: boolean }>
+  >([]);
+  const [newManagerName, setNewManagerName] = useState("");
+  const [newManagerEmail, setNewManagerEmail] = useState("");
+  const [newManagerPassword, setNewManagerPassword] = useState("");
+  const [newManagerRole, setNewManagerRole] = useState<"OWNER_ADMIN" | "OPERATOR">("OWNER_ADMIN");
+  const [creatingManager, setCreatingManager] = useState(false);
   const [customers, setCustomers] = useState<
     Array<{ id: string; customerCode: string; name: string; phone?: string | null; email?: string | null }>
   >([]);
@@ -283,6 +291,7 @@ export default function AppOrdersManagerPage() {
         setInvitations(inv.invitations || []);
         setLinkedCustomerUsers(inv.linkedCustomerUsers || []);
         setCadUsers(inv.designers || []);
+        setTeamUsers(inv.teamUsers || []);
         setLinkedCustomerIds(
           (inv.linkedCustomerUsers || [])
             .map((u: { customerId?: string | null }) => u.customerId)
@@ -1452,6 +1461,226 @@ export default function AppOrdersManagerPage() {
                 </div>
               )}
             </div>
+
+            {/* Admin & Manager Logins (Full Access) */}
+            {actor?.role === "OWNER_ADMIN" && (
+              <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 space-y-3 text-xs shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-serif font-semibold text-base text-[#0F3D2E]">
+                      Admin &amp; Manager Logins ({teamUsers.length})
+                    </h2>
+                    <p className="text-[11px] text-stone-500">
+                      Create separate email &amp; password logins for each manager&apos;s laptop. Full Access Manager accounts have all software permissions identical to Owner/Admin.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 bg-stone-50 border border-stone-200 rounded-xl p-3">
+                  <input
+                    type="text"
+                    name="new-manager-name"
+                    autoComplete="off"
+                    value={newManagerName}
+                    onChange={(e) => setNewManagerName(e.target.value)}
+                    placeholder="Manager Name (e.g. Manager 1)"
+                    className="px-2.5 py-2 border border-stone-200 rounded-xl bg-white"
+                  />
+                  <input
+                    type="email"
+                    name="new-manager-email"
+                    autoComplete="off"
+                    value={newManagerEmail}
+                    onChange={(e) => setNewManagerEmail(e.target.value)}
+                    placeholder="Login Email (e.g. manager1@amjewellers.local)"
+                    className="px-2.5 py-2 border border-stone-200 rounded-xl bg-white"
+                  />
+                  <input
+                    type="password"
+                    name="new-manager-password"
+                    autoComplete="new-password"
+                    value={newManagerPassword}
+                    onChange={(e) => setNewManagerPassword(e.target.value)}
+                    placeholder="Password (min 6 chars)"
+                    className="px-2.5 py-2 border border-stone-200 rounded-xl bg-white"
+                  />
+                  <select
+                    value={newManagerRole}
+                    onChange={(e) =>
+                      setNewManagerRole(e.target.value as "OWNER_ADMIN" | "OPERATOR")
+                    }
+                    className="px-2.5 py-2 border border-stone-200 rounded-xl bg-white"
+                  >
+                    <option value="OWNER_ADMIN">Full Access Manager (Admin)</option>
+                    <option value="OPERATOR">Workshop Operator</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={creatingManager}
+                    onClick={async () => {
+                      setError(null);
+                      setMessage(null);
+                      if (
+                        !newManagerName.trim() ||
+                        !newManagerEmail.trim() ||
+                        newManagerPassword.length < 6
+                      ) {
+                        setError(
+                          "Enter manager name, email, and password (min 6 characters)."
+                        );
+                        return;
+                      }
+                      setCreatingManager(true);
+                      try {
+                        const res = await fetch("/api/invitations", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            action: "CREATE_TEAM_USER",
+                            name: newManagerName.trim(),
+                            email: newManagerEmail.trim().toLowerCase(),
+                            password: newManagerPassword,
+                            role: newManagerRole,
+                          }),
+                        });
+                        const resp = await res.json();
+                        if (!res.ok || !resp.ok) {
+                          setError(resp.error || "Failed to create manager login");
+                          return;
+                        }
+                        setMessage(
+                          `Created login for ${resp.user.name} (${resp.user.email}). Share this email and password for their laptop.`
+                        );
+                        setNewManagerName("");
+                        setNewManagerEmail("");
+                        setNewManagerPassword("");
+                        setNewManagerRole("OWNER_ADMIN");
+                        await reloadInvites();
+                      } finally {
+                        setCreatingManager(false);
+                      }
+                    }}
+                    className="px-3 py-2 bg-[#0F3D2E] hover:bg-[#14533E] disabled:opacity-60 text-white rounded-xl font-semibold cursor-pointer"
+                  >
+                    {creatingManager ? "Creating..." : "+ Create Login"}
+                  </button>
+                </div>
+
+                {teamUsers.length > 0 && (
+                  <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden">
+                    {teamUsers.map((u) => {
+                      const isSelf = u.id === actor.userId;
+                      return (
+                        <div
+                          key={u.id}
+                          className="p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-stone-50/60"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-stone-900 flex flex-wrap items-center gap-1.5">
+                              <span>{u.name}</span>
+                              {isSelf && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  You
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-100 text-stone-700 border border-stone-200">
+                                {u.role === "OWNER_ADMIN"
+                                  ? "Full Access Admin / Manager"
+                                  : "Workshop Operator"}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  u.isActive
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-red-50 text-red-700 border border-red-200"
+                                }`}
+                              >
+                                {u.isActive ? "Active" : "Inactive"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono text-stone-600">
+                              {u.email}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const newPwd = window.prompt(
+                                  `Set new login password for ${u.name} (${u.email}) — minimum 6 characters:`
+                                );
+                                if (newPwd === null) return;
+                                if (newPwd.length < 6) {
+                                  setError("Password must be at least 6 characters.");
+                                  return;
+                                }
+                                setError(null);
+                                const res = await fetch("/api/invitations", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    action: "SET_TEAM_PASSWORD",
+                                    userId: u.id,
+                                    password: newPwd,
+                                  }),
+                                });
+                                const resp = await res.json();
+                                if (!res.ok || !resp.ok) {
+                                  setError(resp.error || "Failed to update password");
+                                  return;
+                                }
+                                setMessage(
+                                  `Password updated for ${u.name} (${u.email}).`
+                                );
+                                await reloadInvites();
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-800 font-semibold text-[11px] cursor-pointer"
+                            >
+                              Set Password
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={async () => {
+                                setError(null);
+                                const nextActive = !u.isActive;
+                                const res = await fetch("/api/invitations", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    action: "TOGGLE_TEAM_ACTIVE",
+                                    userId: u.id,
+                                    isActive: nextActive,
+                                  }),
+                                });
+                                const resp = await res.json();
+                                if (!res.ok || !resp.ok) {
+                                  setError(resp.error || "Failed to update login status");
+                                  return;
+                                }
+                                setMessage(
+                                  `${u.name} (${u.email}) is now ${nextActive ? "Active" : "Disabled"}.`
+                                );
+                                await reloadInvites();
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg border font-semibold text-[11px] ${
+                                isSelf
+                                  ? "border-stone-200 text-stone-400 bg-stone-50 cursor-not-allowed"
+                                  : u.isActive
+                                  ? "border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer"
+                                  : "border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+                              }`}
+                            >
+                              {u.isActive ? "Disable" : "Enable"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* CAD Designers Accounts & Pending Invites */}
             <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 space-y-3 text-xs shadow-2xs">
