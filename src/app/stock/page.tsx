@@ -227,6 +227,15 @@ export default function StockPage() {
     (sum, p) => sum + Number(p.adminPhysicalWeight || 0),
     0
   );
+  const karatFineTotal = karatPurities.reduce(
+    (sum, p) => sum + Number(p.adminFineEquivalent || 0),
+    0
+  );
+  const karatPhysicalTotal = karatPurities.reduce(
+    (sum, p) => sum + Number(p.adminPhysicalWeight || 0),
+    0
+  );
+  const totalPhysicalInLocker = directFinePhysical + karatPhysicalTotal;
 
   // Handlers
   async function handleAddOrRemoveGold(e: React.FormEvent) {
@@ -704,9 +713,9 @@ export default function StockPage() {
                 </p>
               )}
             </div>
-            <div className="bg-black/15 rounded-lg px-4 py-2.5 text-xs space-y-1 min-w-[230px]">
+            <div className="bg-black/15 rounded-lg px-4 py-2.5 text-xs space-y-1 min-w-[245px]">
               <div className="flex justify-between gap-4">
-                <span className="opacity-85">In Locker (All Purities, Fine):</span>
+                <span className="opacity-85">Total Physical in Locker (Fine Eq.):</span>
                 <span className="font-semibold font-mono">{formatWeight3(totalPoolFine)}g</span>
               </div>
               <div className="flex justify-between gap-4">
@@ -721,35 +730,42 @@ export default function StockPage() {
           </div>
         </div>
 
-        {/* Fine Gold (Direct) & Customer Advance Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Sky-Blue Card: Fine Gold in Locker (Direct) */}
-          <div className="bg-gradient-to-br from-sky-500 to-blue-700 text-white p-6 rounded-xl shadow-lg">
-            <div className="flex flex-wrap justify-between items-start gap-3">
-              <div>
-                <p className="text-sm opacity-90">Fine Gold in Locker (Direct)</p>
-                <p className="text-3xl font-bold mt-1">
-                  {formatWeight3(directFinePool)}g
-                </p>
-                <p className="text-xs opacity-85 mt-2 max-w-sm">
-                  Total physical fine gold in locker (includes customer receipts &amp; advances; convertible to any karat)
-                </p>
+        {/* Clear 4-Card Breakdown: Physical in Locker | Admin Direct Fine | Admin All Karat Fine | Customer Advance */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {/* 1. Slate Card: Total Physical in Locker */}
+          <div className="bg-gradient-to-br from-slate-700 to-slate-900 text-white p-5 rounded-xl shadow-lg flex flex-col justify-between">
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm opacity-90">Total Physical in Locker</p>
+                <span className="text-[11px] bg-white/15 px-2 py-0.5 rounded font-medium">
+                  Fine Eq.
+                </span>
               </div>
-              <div className="flex flex-col items-end gap-2">
-                <div className="bg-black/15 rounded-lg px-3 py-2 text-xs space-y-1 min-w-[215px]">
-                  <div className="flex justify-between gap-4">
-                    <span className="opacity-85">Physical Fine in Locker:</span>
-                    <span className="font-semibold font-mono">{formatWeight3(directFinePool)}g</span>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <span className="opacity-85">− Customer Advances Held:</span>
-                    <span className="font-semibold font-mono">{formatWeight3(customerAdvanceFine)}g</span>
-                  </div>
-                  <div className="border-t border-white/25 pt-1 flex justify-between gap-4 font-bold">
-                    <span>= Admin&apos;s Own Direct Fine:</span>
-                    <span className="font-mono">{formatWeight3(directFineGold)}g</span>
-                  </div>
-                </div>
+              <p className="text-3xl font-bold mt-1 font-mono">
+                {formatWeight3(totalPoolFine)}g
+              </p>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-white/20 text-xs space-y-1">
+              <div className="flex justify-between gap-2">
+                <span className="opacity-80">Fine Gold Box:</span>
+                <span className="font-mono font-semibold">{formatWeight3(directFinePool)}g</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-80">All Karat Boxes ({formatWeight3(karatPhysicalTotal)}g phys):</span>
+                <span className="font-mono font-semibold">{formatWeight3(karatFineTotal)}g</span>
+              </div>
+              <div className="flex justify-between gap-2 text-[11px] opacity-85 pt-0.5">
+                <span>Mixed Physical Total:</span>
+                <span className="font-mono">{formatWeight3(totalPhysicalInLocker)}g</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Sky-Blue Card: Admin Fine Stock (Direct) */}
+          <div className="bg-gradient-to-br from-sky-500 to-blue-700 text-white p-5 rounded-xl shadow-lg flex flex-col justify-between">
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm opacity-90">Admin Fine Stock (Direct)</p>
                 {finePurity && (
                   <button
                     type="button"
@@ -763,33 +779,76 @@ export default function StockPage() {
                   </button>
                 )}
               </div>
+              <p className="text-3xl font-bold mt-1 font-mono">
+                {formatWeight3(directFineGold)}g
+              </p>
+              <p className="text-[11px] opacity-85 mt-1">
+                Admin&apos;s own direct fine gold (after customer advances)
+              </p>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-white/20 text-xs space-y-1">
+              <div className="flex justify-between gap-2">
+                <span className="opacity-80">Physical Fine Box:</span>
+                <span className="font-mono font-semibold">{formatWeight3(directFinePool)}g</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-80">− Customer Advance:</span>
+                <span className="font-mono font-semibold">{formatWeight3(customerAdvanceFine)}g</span>
+              </div>
             </div>
           </div>
 
-          {/* Amber Card: Customer Advance (Held for Future Orders) */}
-          <div className="bg-gradient-to-br from-amber-500 to-orange-700 text-white p-6 rounded-xl shadow-lg">
-            <div className="flex flex-wrap justify-between items-start gap-2">
-              <div>
-                <p className="text-sm opacity-90">Customer Advance (Fine Gold)</p>
-                <p className="text-3xl font-bold mt-1">
-                  {formatWeight3(customerAdvanceFine)}g
-                </p>
-              </div>
-              {customerAdvanceBreakdown.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAdvanceBreakdown((prev) => !prev)}
-                  className="text-xs bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-md font-medium cursor-pointer"
-                >
-                  {showAdvanceBreakdown
-                    ? "Hide Customers ▲"
-                    : `View Customers (${customerAdvanceBreakdown.length}) ▼`}
-                </button>
-              )}
+          {/* 3. Indigo Card: Admin All Karat Stock (Fine) */}
+          <div className="bg-gradient-to-br from-indigo-500 to-violet-700 text-white p-5 rounded-xl shadow-lg flex flex-col justify-between">
+            <div>
+              <p className="text-sm opacity-90">Admin All Karat Stock (Fine)</p>
+              <p className="text-3xl font-bold mt-1 font-mono">
+                {formatWeight3(karatFineTotal)}g
+              </p>
+              <p className="text-[11px] opacity-85 mt-1">
+                Fine equivalent of all karat gold (22K, 18K, 88%, 84%, etc.) in locker
+              </p>
             </div>
-            <p className="text-xs opacity-80 mt-2">
-              Unused customer advance gold held in locker for future orders (excluded from Admin Stock until billed)
-            </p>
+            <div className="mt-3 pt-2.5 border-t border-white/20 text-xs space-y-1">
+              <div className="flex justify-between gap-2">
+                <span className="opacity-80">Physical Mixed Karat:</span>
+                <span className="font-mono font-semibold">{formatWeight3(karatPhysicalTotal)}g</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-80">Active Karat Pools:</span>
+                <span className="font-mono font-semibold">
+                  {karatPurities.filter((p) => Number(p.adminPhysicalWeight) > 0).length}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Amber Card: Customer Advance (Fine Gold) */}
+          <div className="bg-gradient-to-br from-amber-500 to-orange-700 text-white p-5 rounded-xl shadow-lg flex flex-col justify-between">
+            <div>
+              <div className="flex flex-wrap justify-between items-start gap-2">
+                <div>
+                  <p className="text-sm opacity-90">Customer Advance (Fine Gold)</p>
+                  <p className="text-3xl font-bold mt-1 font-mono">
+                    {formatWeight3(customerAdvanceFine)}g
+                  </p>
+                </div>
+                {customerAdvanceBreakdown.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanceBreakdown((prev) => !prev)}
+                    className="text-xs bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-md font-medium cursor-pointer"
+                  >
+                    {showAdvanceBreakdown
+                      ? "Hide Customers ▲"
+                      : `View Customers (${customerAdvanceBreakdown.length}) ▼`}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] opacity-85 mt-1">
+                Unused customer advance gold held in locker (excluded from Admin Stock until billed)
+              </p>
+            </div>
             {showAdvanceBreakdown && customerAdvanceBreakdown.length > 0 && (
               <div className="mt-3 pt-3 border-t border-white/25 space-y-1.5 max-h-44 overflow-y-auto">
                 {customerAdvanceBreakdown.map((row) => (
