@@ -54,7 +54,11 @@ export async function GET(req: NextRequest) {
         const orderSheet = sheetMap.get(r.order.id) ?? null;
         if (sheetId === "ALL") return true;
         if (sheetId === "ACTIVE") return orderSheet === null;
-        return orderSheet === sheetId;
+        return (
+          orderSheet === sheetId ||
+          r.lossRecords.some((l) => l.registerSheetId === sheetId) ||
+          r.visits.some((v) => v.registerSheetId === sheetId)
+        );
       });
 
       const showFiling = activeStages.has("FILING");

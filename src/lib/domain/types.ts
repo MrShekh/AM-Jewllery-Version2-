@@ -293,6 +293,7 @@ export interface ProcessVisitEntity {
   extraGoldAddedWeight?: Decimal;
   isPieceSplit?: boolean;
   heldByAdmin?: boolean;
+  registerSheetId?: string | null;
   notes: string | null;
   idempotencyKey: string;
   createdById: string;
@@ -354,6 +355,7 @@ export interface ProcessLossRecordEntity {
   eligibilityStatus: LossEligibilityStatus;
   journalTransactionId: string | null;
   eligibleAt: Date | null;
+  registerSheetId?: string | null;
   notes: string | null;
   createdById: string;
   createdAt: Date;

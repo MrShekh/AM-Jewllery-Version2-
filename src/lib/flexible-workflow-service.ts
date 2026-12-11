@@ -89,6 +89,47 @@ export async function ensureFlexibleWorkflowSchema(): Promise<void> {
         CREATE UNIQUE INDEX IF NOT EXISTS "ProcessCheckpoint_idempotencyKey_key"
         ON "ProcessCheckpoint"("idempotencyKey");
       `);
+      await prisma.$executeRawUnsafe(`
+        DO $$
+        DECLARE
+          has_visit_col BOOLEAN;
+          has_loss_col BOOLEAN;
+        BEGIN
+          SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'ProcessVisit' AND column_name = 'registerSheetId'
+          ) INTO has_visit_col;
+
+          SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'ProcessLossRecord' AND column_name = 'registerSheetId'
+          ) INTO has_loss_col;
+
+          IF NOT has_visit_col THEN
+            ALTER TABLE "ProcessVisit" ADD COLUMN "registerSheetId" TEXT;
+            UPDATE "ProcessVisit" pv
+            SET "registerSheetId" = o."registerSheetId"
+            FROM "Order" o
+            WHERE pv."orderId" = o."id" AND o."registerSheetId" IS NOT NULL;
+          END IF;
+
+          IF NOT has_loss_col THEN
+            ALTER TABLE "ProcessLossRecord" ADD COLUMN "registerSheetId" TEXT;
+            UPDATE "ProcessLossRecord" plr
+            SET "registerSheetId" = o."registerSheetId"
+            FROM "Order" o
+            WHERE plr."orderId" = o."id" AND o."registerSheetId" IS NOT NULL;
+          END IF;
+        END $$;
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "ProcessVisit_org_sheet_idx"
+        ON "ProcessVisit"("organizationId", "registerSheetId");
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "ProcessLossRecord_org_sheet_idx"
+        ON "ProcessLossRecord"("organizationId", "registerSheetId");
+      `);
     })().catch((err) => {
       ensureFlexSchemaPromise = null;
       throw err;
@@ -914,6 +955,7 @@ export async function giveForWork(
         isPieceSplit: isSplit,
         heldByAdmin: false,
         touchSnapshot: touch,
+        registerSheetId: order.registerSheetId ?? null,
         notes: input.notes?.trim() || null,
         idempotencyKey: `${idemp}_visit`,
         createdById: actor.userId,
@@ -1279,6 +1321,7 @@ export async function weighCurrentWork(
           lastWeighedMetalWeight: initialMetal,
           extraGoldAddedWeight: ZERO,
           touchSnapshot: proc.order.touchSnapshot,
+          registerSheetId: proc.order.registerSheetId ?? null,
           idempotencyKey: `${idemp}_autovisit`,
           createdById: actor.userId,
         },
@@ -1445,6 +1488,7 @@ export async function weighCurrentWork(
           eligibilityStatus: "ELIGIBLE",
           journalTransactionId: lossJtxId,
           eligibleAt: new Date(),
+          registerSheetId: visit.registerSheetId ?? visit.order.registerSheetId ?? null,
           notes:
             input.notes?.trim() ||
             `Checkpoint weighing (${prevMetal.toFixed(3)}g -> ${currentMetal.toFixed(3)}g)`,
@@ -1770,6 +1814,7 @@ export async function receiveWork(
           eligibilityStatus: "ELIGIBLE",
           journalTransactionId: lossJtx.id,
           eligibleAt: new Date(),
+          registerSheetId: visit.registerSheetId ?? visit.order.registerSheetId ?? null,
           notes: input.notes?.trim() || null,
           createdById: actor.userId,
         },
@@ -2085,9 +2130,9 @@ export async function getFlexibleRecoverySummary(
         organizationId,
         eligibilityStatus: { not: "VOIDED" },
         ...(karigarId ? { karigarId } : {}),
+        ...sheetWhere,
         order: {
           status: { notIn: ["CANCELLED", "CANCELLATION_PENDING_RECONCILIATION"] },
-          ...sheetWhere,
         },
       },
       include: {

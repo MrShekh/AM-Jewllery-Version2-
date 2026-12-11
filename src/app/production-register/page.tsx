@@ -138,6 +138,7 @@ interface RegisterOrderRow {
     custodyRemainingWeight: string;
     rawLossWeight: string;
     fineLossWeight: string;
+    registerSheetId?: string | null;
     karigar: { id: string; karigarCode: string; name: string } | null;
   }>;
   stoneComponents: Array<{
@@ -154,6 +155,7 @@ interface RegisterOrderRow {
     rawMetalLossWeight: string;
     fineEquivalentLossWeight: string;
     eligibilityStatus: string;
+    registerSheetId?: string | null;
     karigar: { id: string; karigarCode: string; name: string } | null;
   }>;
   movements: Array<{
@@ -1342,13 +1344,95 @@ function ProductionRegisterContent() {
     [jobCardTracking]
   );
 
+  const moveOrderToSheet = useCallback(
+    async (orderId: string, bagNumber: string, target: string) => {
+      const targetId = target === "ACTIVE" ? null : target;
+      const targetLabel =
+        target === "ACTIVE"
+          ? "Active Sheet"
+          : savedSheets.find((s) => s.id === target)?.title || "Folder";
+      setActionError(null);
+      setRows((prev) =>
+        prev.map((r) =>
+          r.order.id === orderId
+            ? { ...r, order: { ...r.order, registerSheetId: targetId } }
+            : r
+        )
+      );
+      const res = await fetch("/api/orders/sheets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "MOVE_TO_SHEET",
+          orderId,
+          targetSheetId: target,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        setActionError(d.error || "Failed to move bag");
+        await loadRegister(true);
+      } else {
+        setActionSuccess(
+          `Moved Bag #${bagNumber} to ${targetLabel}. Past losses stay in their original folders; new entries will track in ${targetLabel}.`
+        );
+      }
+    },
+    [savedSheets, loadRegister]
+  );
+
+  const moveLossToSheet = useCallback(
+    async (orderId: string, lossRecordId: string, target: string) => {
+      const targetId = target === "ACTIVE" ? null : target;
+      const targetLabel =
+        target === "ACTIVE"
+          ? "Active Sheet"
+          : savedSheets.find((s) => s.id === target)?.title || "Folder";
+      setActionError(null);
+      setRows((prev) =>
+        prev.map((r) =>
+          r.order.id === orderId
+            ? {
+                ...r,
+                lossRecords: r.lossRecords.map((lr) =>
+                  lr.id === lossRecordId ? { ...lr, registerSheetId: targetId } : lr
+                ),
+              }
+            : r
+        )
+      );
+      const res = await fetch("/api/orders/sheets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "MOVE_LOSS_TO_SHEET",
+          lossRecordId,
+          targetSheetId: target,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        setActionError(d.error || "Failed to reassign loss folder");
+        await loadRegister(true);
+      } else {
+        setActionSuccess(`Loss entry moved to ${targetLabel}.`);
+      }
+    },
+    [savedSheets, loadRegister]
+  );
+
   const sheetRows = useMemo(() => {
     const bySheet =
       activeSheetId === "ALL"
         ? rows
         : activeSheetId === "ACTIVE"
         ? rows.filter((r) => (r.order.registerSheetId ?? null) === null)
-        : rows.filter((r) => r.order.registerSheetId === activeSheetId);
+        : rows.filter(
+            (r) =>
+              r.order.registerSheetId === activeSheetId ||
+              r.lossRecords.some((l) => l.registerSheetId === activeSheetId) ||
+              r.visits.some((v) => v.registerSheetId === activeSheetId)
+          );
 
     if (!statusFilter || statusFilter === "ALL") return bySheet;
     if (statusFilter === "ACTIVE") {
@@ -1506,44 +1590,16 @@ function ProductionRegisterContent() {
               <select
                 value={row.original.order.registerSheetId || "ACTIVE"}
                 onClick={(e) => e.stopPropagation()}
-                onChange={async (e) => {
+                onChange={(e) => {
                   e.stopPropagation();
-                  const target = e.target.value;
-                  const targetId = target === "ACTIVE" ? null : target;
-                  const targetLabel =
-                    target === "ACTIVE"
-                      ? "Active Sheet"
-                      : savedSheets.find((s) => s.id === target)?.title || "Folder";
-                  setActionError(null);
-                  // Optimistic instant UI update
-                  setRows((prev) =>
-                    prev.map((r) =>
-                      r.order.id === row.original.order.id
-                        ? { ...r, order: { ...r.order, registerSheetId: targetId } }
-                        : r
-                    )
+                  void moveOrderToSheet(
+                    row.original.order.id,
+                    row.original.order.bagNumber,
+                    e.target.value
                   );
-                  const res = await fetch("/api/orders/sheets", {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      action: "MOVE_TO_SHEET",
-                      orderId: row.original.order.id,
-                      targetSheetId: target,
-                    }),
-                  });
-                  const d = await res.json();
-                  if (!res.ok || !d.ok) {
-                    setActionError(d.error || "Failed to move bag");
-                    await loadRegister(true);
-                  } else {
-                    setActionSuccess(
-                      `Moved Bag #${row.original.order.bagNumber} to ${targetLabel}.`
-                    );
-                  }
                 }}
-                className="px-1 py-0.5 text-[10px] font-semibold bg-slate-50 text-slate-700 border border-slate-300 rounded hover:border-blue-400 cursor-pointer max-w-[105px]"
-                title="Move this bag to Active Sheet or any saved folder (zero stock impact)"
+                className="px-1 py-0.5 text-[10px] font-semibold bg-slate-50 text-slate-700 border border-slate-300 rounded hover:border-blue-400 cursor-pointer max-w-[115px]"
+                title="Move bag to Active Sheet or any folder (past losses stay in original folder; new entries go to selected folder)"
               >
                 <option value="ACTIVE">Active Sheet</option>
                 {savedSheets.map((sh) => (
@@ -1553,6 +1609,18 @@ function ProductionRegisterContent() {
                 ))}
               </select>
             )}
+            {activeSheetId !== "ALL" &&
+              activeSheetId !== "ACTIVE" &&
+              row.original.order.registerSheetId !== activeSheetId && (
+                <div className="text-[9px] font-semibold text-amber-800">
+                  Bag in{" "}
+                  {row.original.order.registerSheetId
+                    ? savedSheets.find(
+                        (s) => s.id === row.original.order.registerSheetId
+                      )?.title || "Other Sheet"
+                    : "Active Sheet"}
+                </div>
+              )}
           </div>
         ),
       },
@@ -2473,12 +2541,15 @@ function ProductionRegisterContent() {
                       year: "numeric",
                     }).format(new Date());
                     const folderName = window.prompt(
-                      "Enter Folder / Sheet Name (e.g. 'Nov 2026' or 'Till 10 Dec').\nALL current orders (ongoing + completed) will move into this folder so you can start a fresh Active Sheet. Previous folders stay editable and gold stock is unaffected:",
+                      "Enter Folder / Sheet Name (e.g. 'Dec 2026' or 'Jan 2027').\nAll current losses & visits will be locked inside this folder with zero gold stock impact:",
                       defaultTitle
                     );
                     if (folderName === null) {
                       return;
                     }
+                    const keepUnfinished = window.confirm(
+                      `Keep unfinished/in-process bags open in Active Sheet?\n\nOK = Keep unfinished bags in Active Sheet (lock old losses in '${folderName.trim() || defaultTitle}', track new work in Active Sheet — Recommended)\nCancel = Move ALL bags (including unfinished) into '${folderName.trim() || defaultTitle}'`
+                    );
                     setActionError(null);
                     setActionSuccess(null);
                     setSavingSheet(true);
@@ -2486,14 +2557,17 @@ function ProductionRegisterContent() {
                       const res = await fetch("/api/orders/sheets", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ title: folderName.trim() }),
+                        body: JSON.stringify({
+                          title: folderName.trim(),
+                          keepUnfinishedInActive: keepUnfinished,
+                        }),
                       });
                       const data = await res.json();
                       if (!res.ok || !data.ok) {
                         setActionError(data.error || "Failed to save folder");
                       } else {
                         setActionSuccess(
-                          `Saved ${data.sheet.title} (${data.sheet.orderCount} orders moved to folder). Active sheet is ready for new orders!`
+                          `Saved ${data.sheet.title}: ${data.sheet.stampedLossCount} loss entries locked in folder, ${data.sheet.orderCount} completed bags archived, ${data.sheet.keptUnfinishedCount} unfinished bags kept in Active Sheet.`
                         );
                         await loadRegister(true);
                       }
@@ -2729,21 +2803,38 @@ function ProductionRegisterContent() {
                     <span className="px-2 py-0.5 bg-blue-700 text-white font-mono font-bold text-xs rounded-xs">
                       Bag #{selectedOrderRow.order.bagNumber}
                     </span>
-                    <span
-                      className={`px-2 py-0.5 text-[11px] font-bold rounded-xs border ${
-                        selectedOrderRow.order.registerSheetId
-                          ? "bg-amber-50 text-amber-900 border-amber-300"
-                          : "bg-emerald-50 text-emerald-900 border-emerald-300"
-                      }`}
-                    >
-                      {selectedOrderRow.order.registerSheetId
-                        ? `Folder: ${
-                            savedSheets.find(
-                              (s) => s.id === selectedOrderRow.order.registerSheetId
-                            )?.title || "Saved Sheet"
-                          }`
-                        : "Active Sheet"}
-                    </span>
+                    {savedSheets.length > 0 ? (
+                      <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+                        <span className="text-slate-500">Sheet:</span>
+                        <select
+                          value={selectedOrderRow.order.registerSheetId || "ACTIVE"}
+                          onChange={(e) =>
+                            void moveOrderToSheet(
+                              selectedOrderRow.order.id,
+                              selectedOrderRow.order.bagNumber,
+                              e.target.value
+                            )
+                          }
+                          title="Move this bag to Active Sheet or any folder — previous losses stay in their original folder, new entries track in the selected folder"
+                          className={`px-2 py-0.5 text-[11px] font-bold rounded-xs border cursor-pointer ${
+                            selectedOrderRow.order.registerSheetId
+                              ? "bg-amber-50 text-amber-900 border-amber-300"
+                              : "bg-emerald-50 text-emerald-900 border-emerald-300"
+                          }`}
+                        >
+                          <option value="ACTIVE">Active Sheet</option>
+                          {savedSheets.map((sh) => (
+                            <option key={sh.id} value={sh.id}>
+                              Folder: {sh.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded-xs border bg-emerald-50 text-emerald-900 border-emerald-300">
+                        Active Sheet
+                      </span>
+                    )}
                     <h2 className="text-sm font-bold text-slate-900">
                       {selectedOrderRow.order.orderName} •{" "}
                       {selectedOrderRow.customer.name}
@@ -4545,6 +4636,7 @@ function ProductionRegisterContent() {
                         <th className="p-2 text-left">Karigar</th>
                         <th className="p-2 text-right">Raw Gold Loss (g)</th>
                         <th className="p-2 text-right">Fine Loss (g)</th>
+                        <th className="p-2 text-left">Sheet / Folder</th>
                         <th className="p-2 text-left">Eligibility Status</th>
                       </tr>
                     </thead>
@@ -4552,7 +4644,7 @@ function ProductionRegisterContent() {
                       {selectedOrderRow.lossRecords.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={5}
+                            colSpan={6}
                             className="p-3 text-center text-slate-500"
                           >
                             No process loss records posted yet.
@@ -4577,6 +4669,33 @@ function ProductionRegisterContent() {
                             </td>
                             <td className="p-2 text-right tabular-nums text-blue-800">
                               {lr.fineEquivalentLossWeight} g
+                            </td>
+                            <td className="p-2 font-sans">
+                              {savedSheets.length > 0 ? (
+                                <select
+                                  value={lr.registerSheetId || "ACTIVE"}
+                                  onChange={(e) =>
+                                    void moveLossToSheet(
+                                      selectedOrderRow.order.id,
+                                      lr.id,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-50 border border-slate-300 rounded cursor-pointer"
+                                  title="Reassign this specific loss record to another sheet/folder (zero stock impact)"
+                                >
+                                  <option value="ACTIVE">Active Sheet</option>
+                                  {savedSheets.map((sh) => (
+                                    <option key={sh.id} value={sh.id}>
+                                      {sh.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-[10px] text-slate-500">
+                                  Active Sheet
+                                </span>
+                              )}
                             </td>
                             <td className="p-2">
                               <span

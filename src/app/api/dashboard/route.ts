@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     const actor = await requireServerActor();
     await ensureFlexibleWorkflowSchema();
     const sp = req.nextUrl.searchParams;
-    const [summary, adminMakingCharge, castingLoss, schedulerAlerts, activeOrders, savedSheets] =
+    const [summary, adminMakingCharge, castingLoss, schedulerAlerts, activeOrders, savedSheets, sheetLossRows] =
       await Promise.all([
         erpService.getDashboardSummary(actor),
         actor.role === "OWNER_ADMIN"
@@ -36,7 +36,6 @@ export async function GET(req: NextRequest) {
           select: {
             status: true,
             initialIssuedMetalWeight: true,
-            totalRawLossWeight: true,
           },
         }),
         prisma.registerSheet.findMany({
@@ -47,12 +46,35 @@ export async function GET(req: NextRequest) {
               select: {
                 status: true,
                 initialIssuedMetalWeight: true,
-                totalRawLossWeight: true,
               },
             },
           },
         }),
+        prisma.processLossRecord.findMany({
+          where: {
+            organizationId: actor.organizationId,
+            eligibilityStatus: { not: "VOIDED" },
+            order: {
+              status: {
+                notIn: ["CANCELLED", "CANCELLATION_PENDING_RECONCILIATION"],
+              },
+            },
+          },
+          select: {
+            registerSheetId: true,
+            rawMetalLossWeight: true,
+          },
+        }),
       ]);
+
+    const lossByFolderKey = new Map<string, number>();
+    for (const lr of sheetLossRows) {
+      const key = lr.registerSheetId || "ACTIVE";
+      lossByFolderKey.set(
+        key,
+        (lossByFolderKey.get(key) || 0) + Number(lr.rawMetalLossWeight || 0)
+      );
+    }
 
     const buildFolderStat = (
       id: string,
@@ -60,7 +82,6 @@ export async function GET(req: NextRequest) {
       rows: Array<{
         status: string;
         initialIssuedMetalWeight: unknown;
-        totalRawLossWeight: unknown;
       }>
     ) => ({
       id,
@@ -76,9 +97,7 @@ export async function GET(req: NextRequest) {
       totalIssuedWeight: rows
         .reduce((s, o) => s + Number(o.initialIssuedMetalWeight || 0), 0)
         .toFixed(3),
-      totalLossWeight: rows
-        .reduce((s, o) => s + Number(o.totalRawLossWeight || 0), 0)
-        .toFixed(3),
+      totalLossWeight: (lossByFolderKey.get(id) ?? 0).toFixed(3),
     });
 
     const folderSummaries = [

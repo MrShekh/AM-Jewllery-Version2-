@@ -201,6 +201,7 @@ function mapProcessVisit(row: {
   rawLossWeight: Prisma.Decimal;
   touchSnapshot: Prisma.Decimal;
   fineLossWeight: Prisma.Decimal;
+  registerSheetId?: string | null;
   notes: string | null;
   idempotencyKey: string;
   createdById: string;
@@ -296,6 +297,7 @@ function mapProcessLossRecord(row: {
   eligibilityStatus: ProcessLossRecordEntity["eligibilityStatus"];
   journalTransactionId: string | null;
   eligibleAt: Date | null;
+  registerSheetId?: string | null;
   notes: string | null;
   createdById: string;
   createdAt: Date;
@@ -907,6 +909,7 @@ export class PrismaErpRepository implements ErpRepository {
             rawLossWeight: visit.rawLossWeight.toFixed(6),
             touchSnapshot: visit.touchSnapshot.toFixed(4),
             fineLossWeight: visit.fineLossWeight.toFixed(6),
+            registerSheetId: visit.registerSheetId ?? null,
             notes: visit.notes,
             idempotencyKey: visit.idempotencyKey,
             createdById: visit.createdById,
@@ -1021,6 +1024,7 @@ export class PrismaErpRepository implements ErpRepository {
             eligibilityStatus: rec.eligibilityStatus,
             journalTransactionId: rec.journalTransactionId,
             eligibleAt: rec.eligibleAt,
+            registerSheetId: rec.registerSheetId ?? null,
             notes: rec.notes,
             createdById: rec.createdById,
           },
@@ -1033,6 +1037,9 @@ export class PrismaErpRepository implements ErpRepository {
           data: {
             eligibilityStatus: rec.eligibilityStatus,
             eligibleAt: rec.eligibleAt,
+            ...(rec.registerSheetId !== undefined
+              ? { registerSheetId: rec.registerSheetId }
+              : {}),
           },
         });
         return mapProcessLossRecord(row);

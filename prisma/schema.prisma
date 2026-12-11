@@ -585,6 +585,7 @@ model ProcessVisit {
   extraGoldAddedWeight   Decimal            @default(0) @db.Decimal(18, 6)
   isPieceSplit           Boolean            @default(false)
   heldByAdmin            Boolean            @default(false)
+  registerSheetId        String?
   notes                  String?
   idempotencyKey         String             @unique
   createdById            String
@@ -701,6 +702,7 @@ model ProcessLossRecord {
   eligibilityStatus        LossEligibilityStatus @default(PENDING_ORDER_COMPLETION)
   journalTransactionId     String?
   eligibleAt               DateTime?
+  registerSheetId          String?
   notes                    String?
   createdById              String
   createdAt                DateTime              @default(now())
@@ -712,6 +714,7 @@ model ProcessLossRecord {
 
   @@index([organizationId, orderId])
   @@index([organizationId, karigarId, eligibilityStatus])
+  @@index([organizationId, registerSheetId])
 }
 
 model JournalTransaction {

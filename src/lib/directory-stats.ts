@@ -1,5 +1,6 @@
 import { erpService, NotFoundError } from "@/lib/domain";
 import type { ActorContext } from "@/lib/domain";
+import { ensureFlexibleWorkflowSchema } from "@/lib/flexible-workflow-service";
 import { prisma } from "@/lib/prisma";
 
 export interface CustomerDirectorySummary {
@@ -378,12 +379,14 @@ export async function getKarigarProfileWorkspace(
   karigarId: string,
   sheetId?: string
 ) {
+  await ensureFlexibleWorkflowSchema();
   const sheetWhere =
     sheetId === "ACTIVE"
       ? { registerSheetId: null }
       : sheetId && sheetId !== "ALL"
       ? { registerSheetId: sheetId }
       : {};
+  const hasSheetFilter = sheetId === "ACTIVE" || (Boolean(sheetId) && sheetId !== "ALL");
 
   const [karigarRow, processes, losses, recoveryWorkspace, allRecoveryWorkspace, sheets] =
     await Promise.all([
@@ -395,7 +398,31 @@ export async function getKarigarProfileWorkspace(
       where: {
         organizationId: actor.organizationId,
         assignedKarigarId: karigarId,
-        order: { status: { not: "CANCELLED" }, ...sheetWhere },
+        order: { status: { not: "CANCELLED" } },
+        ...(hasSheetFilter
+          ? {
+              OR: [
+                { order: sheetWhere },
+                {
+                  processLossRecords: {
+                    some: {
+                      karigarId,
+                      eligibilityStatus: { not: "VOIDED" },
+                      ...sheetWhere,
+                    },
+                  },
+                },
+                {
+                  visits: {
+                    some: {
+                      karigarId,
+                      ...sheetWhere,
+                    },
+                  },
+                },
+              ],
+            }
+          : {}),
       },
       include: {
         order: {
@@ -431,7 +458,8 @@ export async function getKarigarProfileWorkspace(
         organizationId: actor.organizationId,
         karigarId,
         eligibilityStatus: { not: "VOIDED" },
-        order: { status: { not: "CANCELLED" }, ...sheetWhere },
+        ...sheetWhere,
+        order: { status: { not: "CANCELLED" } },
       },
       include: {
         order: {

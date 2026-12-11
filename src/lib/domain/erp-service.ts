@@ -2885,6 +2885,7 @@ export class ErpDomainService {
         rawLossWeight: rawLoss,
         touchSnapshot: activeOrder.touchSnapshot,
         fineLossWeight: fineLoss,
+        registerSheetId: activeOrder.registerSheetId ?? null,
         notes: input.notes ?? null,
         idempotencyKey: input.idempotencyKey,
         createdById: validActor.userId,
@@ -3241,6 +3242,7 @@ export class ErpDomainService {
           eligibilityStatus: closeProcess ? "ELIGIBLE" : "PENDING_ORDER_COMPLETION",
           journalTransactionId: lossJtxId,
           eligibleAt: closeProcess ? now : null,
+          registerSheetId: activeOrder.registerSheetId ?? null,
           notes: input.notes ?? null,
           createdById: validActor.userId,
           createdAt: now,
@@ -7059,7 +7061,10 @@ export class ErpDomainService {
           return {
             id: l.id,
             orderId: l.orderId,
-            registerSheetId: order?.registerSheetId ?? null,
+            registerSheetId:
+              l.registerSheetId !== undefined
+                ? l.registerSheetId
+                : order?.registerSheetId ?? null,
             bagNumber: order?.bagNumber ?? "-",
             orderName: order?.orderName ?? "-",
             orderStatus: order?.status ?? "-",
