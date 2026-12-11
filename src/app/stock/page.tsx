@@ -723,24 +723,33 @@ export default function StockPage() {
 
         {/* Fine Gold (Direct) & Customer Advance Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Sky-Blue Card: Fine Gold (Direct) */}
+          {/* Sky-Blue Card: Fine Gold in Locker (Direct) */}
           <div className="bg-gradient-to-br from-sky-500 to-blue-700 text-white p-6 rounded-xl shadow-lg">
-            <div className="flex flex-wrap justify-between items-start gap-2">
+            <div className="flex flex-wrap justify-between items-start gap-3">
               <div>
-                <p className="text-sm opacity-90">Admin Fine Gold (Direct)</p>
+                <p className="text-sm opacity-90">Fine Gold in Locker (Direct)</p>
                 <p className="text-3xl font-bold mt-1">
-                  {formatWeight3(directFineGold)}g
+                  {formatWeight3(directFinePool)}g
                 </p>
-                <p className="text-xs opacity-80 mt-2">
-                  Admin&apos;s own fine gold — can be converted to any karat
+                <p className="text-xs opacity-85 mt-2 max-w-sm">
+                  Total physical fine gold in locker (includes customer receipts &amp; advances; convertible to any karat)
                 </p>
               </div>
-              <div className="flex flex-col items-end gap-1.5">
-                {directFinePhysical > 0 && (
-                  <span className="text-xs bg-white/20 px-2.5 py-1 rounded-md font-medium">
-                    Physical in Locker: {formatWeight3(directFinePhysical)}g
-                  </span>
-                )}
+              <div className="flex flex-col items-end gap-2">
+                <div className="bg-black/15 rounded-lg px-3 py-2 text-xs space-y-1 min-w-[215px]">
+                  <div className="flex justify-between gap-4">
+                    <span className="opacity-85">Physical Fine in Locker:</span>
+                    <span className="font-semibold font-mono">{formatWeight3(directFinePool)}g</span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="opacity-85">− Customer Advances Held:</span>
+                    <span className="font-semibold font-mono">{formatWeight3(customerAdvanceFine)}g</span>
+                  </div>
+                  <div className="border-t border-white/25 pt-1 flex justify-between gap-4 font-bold">
+                    <span>= Admin&apos;s Own Direct Fine:</span>
+                    <span className="font-mono">{formatWeight3(directFineGold)}g</span>
+                  </div>
+                </div>
                 {finePurity && (
                   <button
                     type="button"
@@ -911,9 +920,12 @@ export default function StockPage() {
               Convert Gold (Fine ↔ Karat / Karat → Karat)
             </h2>
             <p className="text-sm text-gray-600">
-              Available Fine Gold:{" "}
+              Physical Fine in Locker:{" "}
               <span className="font-bold text-sky-700">
-                {formatWeight3(directFineGold)}g
+                {formatWeight3(directFinePool)}g
+              </span>{" "}
+              <span className="text-xs text-gray-500">
+                (Admin&apos;s Own Direct Fine: {formatWeight3(directFineGold)}g)
               </span>
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1194,7 +1206,7 @@ export default function StockPage() {
                   {selectablePurities.map((p) => (
                     <option key={p.purityId} value={p.purityId}>
                       {p.purityId === finePurity?.purityId
-                        ? `Fine (direct) (Available: ${formatWeight3(directFineGold)}g)`
+                        ? `Fine (direct) (In Locker: ${formatWeight3(directFinePool)}g • Admin Own: ${formatWeight3(directFineGold)}g)`
                         : `${p.displayLabel} (Available: ${formatWeight3(p.adminPhysicalWeight)}g)`}
                     </option>
                   ))}
