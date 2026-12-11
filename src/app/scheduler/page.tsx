@@ -386,14 +386,7 @@ export default function SchedulerPage() {
       })
       .join("");
 
-    const win = window.open("", "_blank", "width=1180,height=820");
-    if (!win) {
-      setError("Please allow pop-ups in your browser to print the schedule sheet.");
-      return;
-    }
-
-    win.document.open();
-    win.document.write(`<!doctype html>
+    const printHtml = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
@@ -521,11 +514,40 @@ export default function SchedulerPage() {
     </tbody>
   </table>
 </body>
-</html>`);
-    win.document.close();
+</html>`;
+
+    const existingFrame = document.getElementById("scheduler-print-iframe");
+    if (existingFrame) existingFrame.remove();
+
+    const iframe = document.createElement("iframe");
+    iframe.id = "scheduler-print-iframe";
+    iframe.style.position = "fixed";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.style.opacity = "0";
+    iframe.style.pointerEvents = "none";
+    document.body.appendChild(iframe);
+
+    const frameDoc = iframe.contentDocument || iframe.contentWindow?.document;
+    const frameWin = iframe.contentWindow;
+    if (!frameDoc || !frameWin) {
+      iframe.remove();
+      setError("Could not initialize print view in this browser.");
+      return;
+    }
+
+    frameDoc.open();
+    frameDoc.write(printHtml);
+    frameDoc.close();
+
+    const cleanup = () => {
+      if (iframe.parentNode) iframe.remove();
+    };
+    frameWin.addEventListener("afterprint", cleanup, { once: true });
 
     const triggerPrint = async () => {
-      const imgs = Array.from(win.document.images || []);
+      const imgs = Array.from(frameDoc.images || []);
       await Promise.race([
         Promise.all(
           imgs.map(
@@ -540,8 +562,9 @@ export default function SchedulerPage() {
         ),
         new Promise<void>((res) => setTimeout(res, 2500)),
       ]);
-      win.focus();
-      win.print();
+      frameWin.focus();
+      frameWin.print();
+      setTimeout(cleanup, 60000);
     };
     void triggerPrint();
   }
