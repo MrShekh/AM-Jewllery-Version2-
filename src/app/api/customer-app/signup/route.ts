@@ -41,12 +41,41 @@ export async function POST(req: NextRequest) {
       throw new ValidationError("Organization is not configured");
     }
 
+    const last10 = digits.slice(-10);
+    const matchingPhoneCustomers = await prisma.customer.findMany({
+      where: {
+        organizationId: org.id,
+        isActive: true,
+        phone: { not: null },
+      },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        email: true,
+        address: true,
+      },
+    });
+    const matchedCustomers = matchingPhoneCustomers.filter((c) => {
+      const cDigits = (c.phone || "").replace(/\D/g, "");
+      return cDigits.length >= 6 && cDigits.slice(-10) === last10;
+    });
+    const matchedCustomerIds = matchedCustomers.map((c) => c.id);
+
     const existingUser = await prisma.user.findFirst({
       where: {
         organizationId: org.id,
         OR: [
           { email: { equals: emailToSave, mode: "insensitive" } },
-          { customer: { phone: { endsWith: digits.slice(-10) } } },
+          {
+            email: {
+              equals: `${digits}@customer.amjewellers.local`,
+              mode: "insensitive",
+            },
+          },
+          ...(matchedCustomerIds.length > 0
+            ? [{ customerId: { in: matchedCustomerIds } }]
+            : []),
         ],
       },
     });
@@ -59,15 +88,19 @@ export async function POST(req: NextRequest) {
     const passwordHash = await bcrypt.hash(password, 10);
 
     const createdUser = await prisma.$transaction(async (tx) => {
-      // Link to existing Customer with matching phone if not yet linked, else create new Customer
-      let customer = await tx.customer.findFirst({
-        where: {
-          organizationId: org.id,
-          isActive: true,
-          phone: { endsWith: digits.slice(-10) },
-          appUsers: { none: {} },
-        },
-      });
+      // Link to existing Customer with matching phone (ignoring spaces/dashes/+91) if not yet linked, else create new Customer
+      let customer =
+        matchedCustomerIds.length > 0
+          ? await tx.customer.findFirst({
+              where: {
+                id: { in: matchedCustomerIds },
+                organizationId: org.id,
+                isActive: true,
+                appUsers: { none: {} },
+              },
+              orderBy: { createdAt: "asc" },
+            })
+          : null;
 
       if (!customer) {
         const suffix = `${Date.now().toString().slice(-4)}${Math.floor(
@@ -78,7 +111,7 @@ export async function POST(req: NextRequest) {
             organizationId: org.id,
             customerCode: `APP-${suffix}`,
             name,
-            phone,
+            phone: last10 || phone,
             email: rawEmail || null,
             address: address || null,
           },

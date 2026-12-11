@@ -15,6 +15,7 @@ import {
   Search,
   RefreshCw,
   ExternalLink,
+  Printer,
 } from "lucide-react";
 
 type Priority = "URGENT" | "HIGH" | "NORMAL" | "LOW";
@@ -37,6 +38,8 @@ interface SchedulerOrder {
   customerCode: string;
   purityLabel: string;
   targetWeight: string | null;
+  targetWeightText: string | null;
+  size: string | null;
   orderDate: string;
   dueDate: string | null;
   daysRemaining: number | null;
@@ -232,6 +235,315 @@ export default function SchedulerPage() {
     } finally {
       setSavingOrderId(null);
     }
+  }
+
+  function escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatDisplayDate(ymd: string | null): string {
+    if (!ymd) return "—";
+    const parts = ymd.split("-");
+    if (parts.length !== 3) return ymd;
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+
+  function handlePrintFilteredList() {
+    if (typeof window === "undefined" || filteredOrders.length === 0) return;
+
+    const filterParts: string[] = [];
+    if (alertFilter !== "ALL") {
+      const alertLabels: Record<AlertFilter, string> = {
+        ALL: "All Active",
+        OVERDUE: "Overdue Only",
+        DUE_2_DAYS: "Due in <= 2 Days",
+        DUE_3_DAYS: "Due in <= 3 Days",
+        DUE_7_DAYS: "Due Within 7 Days",
+        NO_DUE_DATE: "No Delivery Date",
+      };
+      filterParts.push(`Deadline: ${alertLabels[alertFilter]}`);
+    }
+    if (priorityFilter !== "ALL") {
+      filterParts.push(`Priority: ${priorityFilter}`);
+    }
+    if (stageFilter !== "ALL") {
+      const st = data?.filterOptions.stages.find((s) => s.code === stageFilter);
+      filterParts.push(`Stage: ${st?.label || stageFilter}`);
+    }
+    if (customerFilter !== "ALL") {
+      const cust = data?.filterOptions.customers.find(
+        (c) => c.id === customerFilter
+      );
+      filterParts.push(`Customer: ${cust?.name || customerFilter}`);
+    }
+    if (karigarFilter !== "ALL") {
+      const kar = data?.filterOptions.karigars.find(
+        (k) => k.id === karigarFilter
+      );
+      filterParts.push(`Karigar: ${kar?.name || karigarFilter}`);
+    }
+    if (dateFrom || dateTo) {
+      filterParts.push(
+        `Due Range: ${dateFrom ? formatDisplayDate(dateFrom) : "Any"} to ${
+          dateTo ? formatDisplayDate(dateTo) : "Any"
+        }`
+      );
+    }
+    if (search.trim()) {
+      filterParts.push(`Search: "${search.trim()}"`);
+    }
+    if (includeDelivered) {
+      filterParts.push("Including Delivered");
+    }
+    if (!showNoDueDate) {
+      filterParts.push("With Delivery Date Only");
+    }
+
+    const filterSummary =
+      filterParts.length > 0 ? filterParts.join("  |  ") : "All Active Scheduled Orders";
+    const printedAt = new Date().toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const origin = window.location.origin;
+
+    const rowsHtml = filteredOrders
+      .map((o, idx) => {
+        const weightDisplay =
+          (o.targetWeightText && o.targetWeightText.trim()) ||
+          (o.targetWeight ? `${o.targetWeight} g` : "—");
+        const sizeDisplay = (o.size && o.size.trim()) || "—";
+        const createdDisplay = formatDisplayDate(o.orderDate);
+        const deliveryDisplay = formatDisplayDate(o.dueDate);
+        const rawPhoto = o.photoUrl ? o.photoUrl.trim() : "";
+        const resolvedPhoto = rawPhoto
+          ? rawPhoto.startsWith("http") || rawPhoto.startsWith("data:")
+            ? rawPhoto
+            : `${origin}${rawPhoto.startsWith("/") ? "" : "/"}${rawPhoto}`
+          : "";
+        const duePill = formatDaysPill(o);
+        const isUrgent = o.priority === "URGENT";
+        const isOverdue = o.bucket === "OVERDUE";
+
+        return `
+          <tr>
+            <td class="col-sr">${idx + 1}</td>
+            <td class="col-bag"><strong>#${escapeHtml(o.bagNumber)}</strong></td>
+            <td class="col-photo">
+              ${
+                resolvedPhoto
+                  ? `<img src="${escapeHtml(resolvedPhoto)}" alt="Bag ${escapeHtml(
+                      o.bagNumber
+                    )}" />`
+                  : `<span class="no-photo">—</span>`
+              }
+            </td>
+            <td>
+              <div class="cust-name">${escapeHtml(o.customerName)}</div>
+              <div class="sub-code">${escapeHtml(o.customerCode)}</div>
+            </td>
+            <td>
+              <div class="order-name">${escapeHtml(o.orderName)}</div>
+              <div class="badges">
+                ${
+                  isUrgent
+                    ? `<span class="tag tag-urgent">URGENT</span>`
+                    : o.priority === "HIGH"
+                    ? `<span class="tag tag-high">HIGH</span>`
+                    : ""
+                }
+                ${
+                  o.activeStageLabel
+                    ? `<span class="tag tag-stage">${escapeHtml(
+                        o.activeStageLabel
+                      )}</span>`
+                    : ""
+                }
+              </div>
+            </td>
+            <td class="col-karat">${escapeHtml(o.purityLabel)}</td>
+            <td class="col-weight">${escapeHtml(weightDisplay)}</td>
+            <td class="col-size">${escapeHtml(sizeDisplay)}</td>
+            <td class="col-date">${escapeHtml(createdDisplay)}</td>
+            <td class="col-date">
+              <div class="${isOverdue ? "overdue-date" : ""}">${escapeHtml(
+          deliveryDisplay
+        )}</div>
+              <div class="sub-due">${escapeHtml(duePill.text)}</div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const win = window.open("", "_blank", "width=1180,height=820");
+    if (!win) {
+      setError("Please allow pop-ups in your browser to print the schedule sheet.");
+      return;
+    }
+
+    win.document.open();
+    win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>AM Jewellery - Order Schedule (${filteredOrders.length})</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #0f172a;
+      margin: 0;
+      padding: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 18px;
+      font-weight: 800;
+      margin: 0;
+    }
+    .filters {
+      font-size: 11px;
+      color: #334155;
+      margin-top: 3px;
+    }
+    .meta {
+      text-align: right;
+      font-size: 11px;
+      color: #334155;
+      line-height: 1.4;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; break-inside: avoid; }
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+      text-align: left;
+      padding: 6px 6px;
+      border: 1px solid #cbd5e1;
+      font-size: 10.5px;
+      text-transform: uppercase;
+    }
+    td {
+      padding: 5px 6px;
+      border: 1px solid #cbd5e1;
+      vertical-align: middle;
+    }
+    .col-sr { width: 34px; text-align: center; font-weight: 700; }
+    .col-bag { width: 70px; font-family: Consolas, monospace; font-size: 12px; }
+    .col-photo { width: 62px; text-align: center; padding: 3px; }
+    .col-photo img {
+      width: 52px;
+      height: 52px;
+      object-fit: cover;
+      border-radius: 4px;
+      border: 1px solid #cbd5e1;
+      display: block;
+      margin: 0 auto;
+    }
+    .no-photo { color: #94a3b8; font-size: 12px; }
+    .cust-name { font-weight: 700; color: #0f172a; }
+    .sub-code { font-size: 9.5px; color: #64748b; font-family: Consolas, monospace; }
+    .order-name { font-weight: 600; color: #0f172a; }
+    .badges { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 3px; }
+    .tag {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 700;
+    }
+    .tag-urgent { background: #dc2626; color: #ffffff; }
+    .tag-high { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
+    .tag-stage { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+    .col-karat { width: 76px; font-weight: 600; }
+    .col-weight { width: 72px; font-family: Consolas, monospace; }
+    .col-size { width: 58px; font-family: Consolas, monospace; }
+    .col-date { width: 88px; font-family: Consolas, monospace; white-space: nowrap; }
+    .overdue-date { color: #b91c1c; font-weight: 800; }
+    .sub-due { font-size: 9.5px; color: #475569; font-family: Arial, sans-serif; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 class="title">AM Jewellery — Order Schedule Sheet</h1>
+      <div class="filters"><strong>Filter:</strong> ${escapeHtml(filterSummary)}</div>
+    </div>
+    <div class="meta">
+      <div><strong>Total Orders:</strong> ${filteredOrders.length}</div>
+      <div><strong>Printed:</strong> ${escapeHtml(printedAt)}</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th class="col-sr">Sr.</th>
+        <th>Bag #</th>
+        <th class="col-photo">Photo</th>
+        <th>Customer Name</th>
+        <th>Order Name</th>
+        <th>Karat</th>
+        <th>Weight</th>
+        <th>Size</th>
+        <th>Created Date</th>
+        <th>Delivery Date</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+</body>
+</html>`);
+    win.document.close();
+
+    const triggerPrint = async () => {
+      const imgs = Array.from(win.document.images || []);
+      await Promise.race([
+        Promise.all(
+          imgs.map(
+            (img) =>
+              img.complete
+                ? Promise.resolve()
+                : new Promise<void>((res) => {
+                    img.onload = () => res();
+                    img.onerror = () => res();
+                  })
+          )
+        ),
+        new Promise<void>((res) => setTimeout(res, 2500)),
+      ]);
+      win.focus();
+      win.print();
+    };
+    void triggerPrint();
   }
 
   const filteredOrders = useMemo(() => {
@@ -544,6 +856,17 @@ export default function SchedulerPage() {
                 Date-Wise List
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handlePrintFilteredList}
+              disabled={filteredOrders.length === 0}
+              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Print current filtered order schedule sheet"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print List ({filteredOrders.length})
+            </button>
 
             <button
               type="button"

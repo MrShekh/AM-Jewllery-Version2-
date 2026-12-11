@@ -28,6 +28,8 @@ export interface SchedulerOrderItem {
   customerCode: string;
   purityLabel: string;
   targetWeight: string | null;
+  targetWeightText: string | null;
+  size: string | null;
   orderDate: string;
   dueDate: string | null;
   daysRemaining: number | null;
@@ -250,6 +252,8 @@ export async function getSchedulerWorkspace(
       customerCode: o.customer.customerCode,
       purityLabel: o.purity.displayLabel,
       targetWeight: o.targetWeight ? Number(o.targetWeight).toFixed(3) : null,
+      targetWeightText: o.targetWeightText ?? null,
+      size: o.size ?? null,
       orderDate,
       dueDate,
       daysRemaining,

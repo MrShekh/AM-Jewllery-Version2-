@@ -88,7 +88,9 @@ export async function authenticateAndCreateSession(
   const normalizedEmail = raw.toLowerCase();
   const digitsOnly = raw.replace(/\D/g, "");
 
-  const users = await prisma.user.findMany({
+  const last10 = digitsOnly.slice(-10);
+
+  let users = await prisma.user.findMany({
     where: raw.includes("@")
       ? {
           email: { equals: normalizedEmail, mode: "insensitive" },
@@ -99,13 +101,46 @@ export async function authenticateAndCreateSession(
           OR: [
             { email: { equals: normalizedEmail, mode: "insensitive" } },
             ...(digitsOnly.length >= 6
-              ? [{ customer: { phone: { endsWith: digitsOnly.slice(-10) } } }]
+              ? [
+                  {
+                    email: {
+                      equals: `${digitsOnly}@customer.amjewellers.local`,
+                      mode: "insensitive" as const,
+                    },
+                  },
+                  {
+                    email: {
+                      equals: `${last10}@customer.amjewellers.local`,
+                      mode: "insensitive" as const,
+                    },
+                  },
+                  { customer: { phone: { endsWith: last10 } } },
+                ]
               : []),
           ],
         },
     include: { organization: true },
     orderBy: [{ canViewBills: "desc" }, { createdAt: "asc" }],
   });
+
+  if (users.length === 0 && !raw.includes("@") && digitsOnly.length >= 6) {
+    const customerCandidates = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        role: "CUSTOMER",
+        customerId: { not: null },
+      },
+      include: {
+        organization: true,
+        customer: { select: { phone: true } },
+      },
+      orderBy: [{ canViewBills: "desc" }, { createdAt: "asc" }],
+    });
+    users = customerCandidates.filter((u) => {
+      const cDigits = (u.customer?.phone || "").replace(/\D/g, "");
+      return cDigits.length >= 6 && cDigits.slice(-10) === last10;
+    });
+  }
 
   if (users.length === 0) {
     throw new UnauthorizedError("Invalid email/phone or password");
