@@ -327,6 +327,8 @@ function ProductionRegisterContent() {
   const [adPieces, setAdPieces] = useState<string>("");
   const [klWeight, setKlWeight] = useState<string>("");
   const [klPieces, setKlPieces] = useState<string>("");
+  const [meenaWeight, setMeenaWeight] = useState<string>("");
+  const [markExtraAsMeena, setMarkExtraAsMeena] = useState<boolean>(true);
   const [closeProcess, setCloseProcess] = useState<boolean>(true);
   const [showPartialReturn, setShowPartialReturn] = useState<boolean>(false);
   const [nextProcessType, setNextProcessType] = useState<string>("");
@@ -580,6 +582,8 @@ function ProductionRegisterContent() {
       setAdPieces("");
       setKlWeight("");
       setKlPieces("");
+      setMeenaWeight("");
+      setMarkExtraAsMeena(true);
       setCustodyRetainedWeight("");
       setCloseProcess(true);
       setShowPartialReturn(false);
@@ -815,7 +819,7 @@ function ProductionRegisterContent() {
     setSubmittingAction(true);
     try {
       const stoneComponents: Array<{
-        componentType: "AD" | "KL";
+        componentType: "AD" | "KL" | "MEENA";
         direction: "ADDED";
         pieces: number;
         weightGrams: string;
@@ -838,6 +842,14 @@ function ProductionRegisterContent() {
           });
         }
       }
+      if (effectiveMeenaAdded > 0) {
+        stoneComponents.push({
+          componentType: "MEENA",
+          direction: "ADDED",
+          pieces: 0,
+          weightGrams: effectiveMeenaAdded.toFixed(3),
+        });
+      }
 
       const res = await fetch(
         `/api/orders/${selectedOrderRow.order.id}/process`,
@@ -848,7 +860,7 @@ function ProductionRegisterContent() {
             action: "GIVE_WORK",
             processType: activeProcessObj.processType,
             karigarId: selectedKarigarId,
-            grossInWeight: grossInWeight || undefined,
+            grossInWeight: effectiveGrossInForSubmit || undefined,
             stoneComponents,
             businessDate,
             notes: entryNotes || undefined,
@@ -867,6 +879,8 @@ function ProductionRegisterContent() {
         setAdPieces("");
         setKlWeight("");
         setKlPieces("");
+        setMeenaWeight("");
+        setMarkExtraAsMeena(true);
         await loadRegister();
       }
     } finally {
@@ -986,12 +1000,12 @@ function ProductionRegisterContent() {
 
     try {
       const stoneComponents: Array<{
-        componentType: "AD" | "KL";
+        componentType: "AD" | "KL" | "MEENA";
         direction: "ADDED";
         pieces: number;
         weightGrams: string;
       }> = [];
-      // Stones are only added during SETTING; other processes just carry them forward.
+      // Stones (AD/KL) are added during SETTING; Meena (color) can be added on any process.
       if (activeProcessObj.processType === "SETTING") {
         if (Number(adWeight) > 0 || Number(adPieces) > 0) {
           stoneComponents.push({
@@ -1010,6 +1024,14 @@ function ProductionRegisterContent() {
           });
         }
       }
+      if (effectiveMeenaAdded > 0) {
+        stoneComponents.push({
+          componentType: "MEENA",
+          direction: "ADDED",
+          pieces: 0,
+          weightGrams: effectiveMeenaAdded.toFixed(3),
+        });
+      }
 
       const res = await fetch(
         `/api/orders/${selectedOrderRow.order.id}/process`,
@@ -1020,7 +1042,7 @@ function ProductionRegisterContent() {
             action: "POST_PROCESS_ENTRY",
             processType: activeProcessObj.processType,
             karigarId: selectedKarigarId,
-            grossInWeight,
+            grossInWeight: effectiveGrossInForSubmit,
             grossOutWeight,
             extraMetalReturnedWeight: extraMetalReturnedWeight || undefined,
             extraMetalTouchPercent:
@@ -2106,11 +2128,48 @@ function ProductionRegisterContent() {
     savedAddedStone > 0 || savedRemovedStone > 0
       ? Number(activeProcessObj?.carriedStoneOutWeight ?? liveStoneIn)
       : liveStoneIn;
+  const activeIdxForMeena = selectedOrderRow
+    ? selectedOrderRow.processes.findIndex(
+        (p) => p.processType === activeProcessType
+      )
+    : -1;
+  const prevProcForMeena =
+    selectedOrderRow && activeIdxForMeena > 0
+      ? selectedOrderRow.processes[activeIdxForMeena - 1]
+      : null;
+  const expectedBaseGrossIn =
+    activeProcessObj && Number(activeProcessObj.latestGrossInWeight || 0) > 0
+      ? Number(activeProcessObj.latestGrossInWeight)
+      : prevProcForMeena && Number(prevProcForMeena.latestGrossOutWeight || 0) > 0
+      ? Number(prevProcForMeena.latestGrossOutWeight)
+      : 0;
+  const rawGrossInNum = Number(grossInWeight || 0);
+  const extraGrossDetected =
+    activeProcessObj &&
+    activeProcessObj.processType !== "FILING" &&
+    expectedBaseGrossIn > 0 &&
+    rawGrossInNum > expectedBaseGrossIn + 0.0005
+      ? Number((rawGrossInNum - expectedBaseGrossIn).toFixed(3))
+      : 0;
+  const effectiveMeenaAdded =
+    Number(meenaWeight || 0) > 0
+      ? Number(meenaWeight)
+      : extraGrossDetected > 0 && markExtraAsMeena
+      ? extraGrossDetected
+      : 0;
+  const effectiveGrossInForSubmit =
+    extraGrossDetected > 0 && markExtraAsMeena && Number(meenaWeight || 0) <= 0
+      ? expectedBaseGrossIn.toFixed(3)
+      : grossInWeight;
+
   const liveStoneOut = Math.max(
     0,
-    baseNonGold + Number(adWeight || 0) + Number(klWeight || 0)
+    baseNonGold + Number(adWeight || 0) + Number(klWeight || 0) + effectiveMeenaAdded
   );
-  const liveMetalIn = Math.max(0, Number((Number(grossInWeight || 0) - liveStoneIn).toFixed(6)));
+  const liveMetalIn = Math.max(
+    0,
+    Number((Number(effectiveGrossInForSubmit || 0) - liveStoneIn).toFixed(6))
+  );
   const liveMetalOut = Math.max(0, Number((Number(grossOutWeight || 0) - liveStoneOut).toFixed(6)));
   const liveExtraMetal = Math.max(0, Number(extraMetalReturnedWeight || 0));
   const liveTouch = selectedOrderRow
@@ -3385,6 +3444,19 @@ function ProductionRegisterContent() {
                             placeholder="20.000"
                             className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xs font-mono tabular-nums"
                           />
+                          {extraGrossDetected > 0 && Number(meenaWeight || 0) <= 0 && (
+                            <label className="mt-1.5 flex items-center gap-1.5 p-1.5 rounded-xs bg-fuchsia-50 border border-fuchsia-200 text-[11px] text-fuchsia-950 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={markExtraAsMeena}
+                                onChange={(e) => setMarkExtraAsMeena(e.target.checked)}
+                              />
+                              <span>
+                                +{extraGrossDetected.toFixed(3)}g extra detected —{" "}
+                                <strong>Mark as Meena (Non-Gold)</strong>
+                              </span>
+                            </label>
+                          )}
                         </div>
                         {entryStep === "RECEIVE_WORK" ? (
                           <>
@@ -3837,6 +3909,35 @@ function ProductionRegisterContent() {
                         )}
 
                       {/* Setting AD & KL Stone Component Inputs */}
+                      {/* Meena (Color / Non-Gold) Weight — Available on ANY Process */}
+                      <div className="p-2.5 bg-fuchsia-50/60 border border-fuchsia-200 rounded-xs flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-fuchsia-950">
+                            Meena Added (g)
+                          </span>
+                          <span className="text-[11px] text-fuchsia-800">
+                            (Color / Non-Gold — no Admin Gold change, subtracted at Finish &amp; Bill)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            value={meenaWeight}
+                            onChange={(e) => setMeenaWeight(e.target.value)}
+                            placeholder="0.000"
+                            className="w-28 px-2 py-1 text-xs bg-white border border-fuchsia-300 rounded-xs font-mono tabular-nums"
+                          />
+                          {effectiveMeenaAdded > 0 && (
+                            <span className="text-[11px] font-mono font-bold text-fuchsia-900">
+                              +{effectiveMeenaAdded.toFixed(3)}g Meena • Gross IN:{" "}
+                              {(Number(effectiveGrossInForSubmit || 0) + effectiveMeenaAdded).toFixed(3)}g
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
                       {activeProcessObj.processType === "SETTING" && (
                         <div className="p-3 bg-white border border-blue-200 rounded-xs space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">

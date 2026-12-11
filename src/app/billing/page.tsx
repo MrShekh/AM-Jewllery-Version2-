@@ -165,6 +165,7 @@ interface OrderLineDraft {
   settingGhotWeight: string;
   customStoneWeight: string;
   customAdWeight: string;
+  customMeenaWeight: string;
   billingBasis: "NET_METAL" | "GROSS_WEIGHT" | "MANUAL";
   manualChargeableWeight: string;
   makingPercentagePoints: string;
@@ -536,6 +537,7 @@ function BillingWorkspaceInner() {
           settingGhotWeight: "0",
           customStoneWeight: "0",
           customAdWeight: "0",
+          customMeenaWeight: "0",
           billingBasis: "MANUAL",
           manualChargeableWeight: ord.netWeight,
           makingPercentagePoints: "4",
@@ -573,6 +575,7 @@ function BillingWorkspaceInner() {
           settingGhotWeight: "0",
           customStoneWeight: "0",
           customAdWeight: "0",
+          customMeenaWeight: "0",
           billingBasis: "MANUAL",
           manualChargeableWeight: ord.netWeight,
           makingPercentagePoints: "4",
@@ -614,7 +617,11 @@ function BillingWorkspaceInner() {
         const settingGhot = Math.max(0, Number(draft.settingGhotWeight || 0));
         const customStone = Number(draft.customStoneWeight || 0);
         const customAd = Number(draft.customAdWeight || 0);
-        const finalBillingWt = Math.max(0, baseWt + settingGhot + customStone + customAd);
+        const customMeena = Number(draft.customMeenaWeight || 0);
+        const finalBillingWt = Math.max(
+          0,
+          baseWt + settingGhot + customStone + customAd + customMeena
+        );
         const pts = Number(draft.makingPercentagePoints || 0);
         const effectivePurity = (touch + pts) / 100;
         const lineFine =
@@ -789,6 +796,8 @@ function BillingWorkspaceInner() {
             Math.abs(Number(grossWt) - Number(netWt)) > 0.002;
           const ghotMatch = (l.adjustmentReason || "").match(/Setting Ghot:\s*\+?([0-9.]+)\s*g/i);
           const parsedGhot = ghotMatch ? ghotMatch[1] : "0";
+          const meenaMatch = (l.adjustmentReason || "").match(/Meena:\s*([+-]?[0-9.]+)\s*g/i);
+          const parsedMeena = meenaMatch ? meenaMatch[1] : "0";
           nextOrders[l.orderId] = {
             orderId: l.orderId,
             finishWeight: grossWt,
@@ -797,6 +806,7 @@ function BillingWorkspaceInner() {
             settingGhotWeight: parsedGhot,
             customStoneWeight: Number(l.stoneWeight || 0) === 0 ? "0" : l.stoneWeight,
             customAdWeight: Number(l.adKlWeight || 0) === 0 ? "0" : String(l.adKlWeight || "0"),
+            customMeenaWeight: parsedMeena,
             billingBasis: "MANUAL",
             manualChargeableWeight: l.chargeableWeight,
             makingPercentagePoints: String(Number(l.makingPercentagePoints || 0)),
@@ -869,16 +879,23 @@ function BillingWorkspaceInner() {
               const settingGhot = Math.max(0, Number(draft.settingGhotWeight || 0));
               const customStone = Number(draft.customStoneWeight || 0);
               const customAd = Number(draft.customAdWeight || 0);
-              const finalBillingWt = Math.max(0, baseWt + settingGhot + customStone + customAd);
+              const customMeena = Number(draft.customMeenaWeight || 0);
+              const finalBillingWt = Math.max(
+                0,
+                baseWt + settingGhot + customStone + customAd + customMeena
+              );
               const cleanedReason = (draft.adjustmentReason || "")
                 .replace(/\|?\s*Setting Ghot:\s*\+?[0-9.]+\s*g/gi, "")
+                .replace(/\|?\s*Meena:\s*[+-]?[0-9.]+\s*g/gi, "")
                 .trim();
-              const combinedReason =
-                settingGhot > 0
-                  ? cleanedReason
-                    ? `${cleanedReason} | Setting Ghot: +${settingGhot.toFixed(3)}g`
-                    : `Setting Ghot: +${settingGhot.toFixed(3)}g`
-                  : cleanedReason;
+              const reasonParts = [
+                ...(cleanedReason ? [cleanedReason] : []),
+                ...(settingGhot > 0 ? [`Setting Ghot: +${settingGhot.toFixed(3)}g`] : []),
+                ...(customMeena !== 0
+                  ? [`Meena: ${customMeena > 0 ? "+" : ""}${customMeena.toFixed(3)}g`]
+                  : []),
+              ];
+              const combinedReason = reasonParts.join(" | ");
               return {
                 ...draft,
                 billingBasis: "MANUAL" as const,
@@ -2393,6 +2410,7 @@ function BillingWorkspaceInner() {
                           <th className="py-2 px-2 text-right font-bold whitespace-nowrap text-indigo-800">+ Setting Ghot (g)</th>
                           <th className="py-2 px-2 text-right font-bold whitespace-nowrap">+/- Stone KL (g)</th>
                           <th className="py-2 px-2 text-right font-bold whitespace-nowrap">+/- AD Wt (g)</th>
+                          <th className="py-2 px-2 text-right font-bold whitespace-nowrap text-fuchsia-800">+/- Meena (g)</th>
                           <th className="py-2 px-2 text-left font-bold whitespace-nowrap">Wastage / Making %</th>
                           <th className="py-2 px-2 text-right font-bold whitespace-nowrap bg-emerald-50/60">
                             Gross Wt (g)
@@ -2418,7 +2436,8 @@ function BillingWorkspaceInner() {
                           const settingGhot = Math.max(0, Number(draft.settingGhotWeight || 0));
                           const customStone = Number(draft.customStoneWeight || 0);
                           const customAd = Number(draft.customAdWeight || 0);
-                          const totalCustomStone = customStone + customAd;
+                          const customMeena = Number(draft.customMeenaWeight || 0);
+                          const totalCustomStone = customStone + customAd + customMeena;
                           const finalBillingWt = Math.max(0, baseWt + settingGhot + totalCustomStone);
                           const lineFine =
                             (finalBillingWt * effectivePurity) / 100 +
@@ -2619,6 +2638,32 @@ function BillingWorkspaceInner() {
                                     <span className="font-bold text-amber-800">
                                       {customAd > 0 ? "+" : ""}
                                       {Math.round(customAd * 1000)} mg
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-500">+ add / - less</span>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* 6b. Custom Meena Weight (+ or -) */}
+                              <td className="py-2.5 px-2 min-w-[105px]">
+                                <input
+                                  type="number"
+                                  step="0.001"
+                                  value={draft.customMeenaWeight}
+                                  onChange={(e) =>
+                                    updateOrderLine(draft.orderId, {
+                                      customMeenaWeight: e.target.value,
+                                    })
+                                  }
+                                  className="w-20 px-2 py-1.5 text-right text-xs border border-fuchsia-300 rounded-xs bg-white font-mono"
+                                  placeholder="0"
+                                />
+                                <div className="text-[10px] text-right mt-0.5 font-mono">
+                                  {customMeena !== 0 ? (
+                                    <span className="font-bold text-fuchsia-800">
+                                      {customMeena > 0 ? "+" : ""}
+                                      {Math.round(customMeena * 1000)} mg
                                     </span>
                                   ) : (
                                     <span className="text-slate-500">+ add / - less</span>
@@ -3056,6 +3101,9 @@ function BillingWorkspaceInner() {
                               AD WEIGHT
                             </th>
                             <th className="border border-slate-200 px-2 py-2.5 text-right font-bold">
+                              MEENA
+                            </th>
+                            <th className="border border-slate-200 px-2 py-2.5 text-right font-bold">
                               NET WEIGHT
                             </th>
                             <th className="border border-slate-200 px-2 py-2.5 text-center font-bold">
@@ -3082,7 +3130,11 @@ function BillingWorkspaceInner() {
                             const settingGhot = Math.max(0, Number(draft.settingGhotWeight || 0));
                             const customStone = Number(draft.customStoneWeight || 0);
                             const customAd = Number(draft.customAdWeight || 0);
-                            const finalBillingWt = Math.max(0, baseWt + settingGhot + customStone + customAd);
+                            const customMeena = Number(draft.customMeenaWeight || 0);
+                            const finalBillingWt = Math.max(
+                              0,
+                              baseWt + settingGhot + customStone + customAd + customMeena
+                            );
                             const lineFine =
                               (finalBillingWt * (touch + makingPts)) / 100 +
                               Number(draft.extraFineCharge || 0) -
@@ -3124,6 +3176,9 @@ function BillingWorkspaceInner() {
                                 <td className="border border-slate-200 px-2 py-2.5 text-right font-mono">
                                   {formatWeight3(customAd)}
                                 </td>
+                                <td className="border border-slate-200 px-2 py-2.5 text-right font-mono">
+                                  {formatWeight3(customMeena)}
+                                </td>
                                 <td className="border border-slate-200 px-2 py-2.5 text-right font-mono font-semibold">
                                   {formatWeight3(finalBillingWt)}
                                 </td>
@@ -3150,6 +3205,7 @@ function BillingWorkspaceInner() {
                               <td className="border border-slate-200 px-3 py-2.5 font-medium text-slate-900">
                                 {additionalRupeesNote.trim() || "Additional Charges"}
                               </td>
+                              <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
                               <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
                               <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
                               <td className="border border-slate-200 px-2 py-2.5 text-right font-mono text-slate-400">—</td>
