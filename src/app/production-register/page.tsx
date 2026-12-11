@@ -693,6 +693,7 @@ function ProductionRegisterContent() {
         setRepairWeight("");
         setRepairNotes("");
         setIsRepairing(true);
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -733,6 +734,7 @@ function ProductionRegisterContent() {
         if (data.processType) {
           setActiveProcessType(data.processType);
         }
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -772,6 +774,7 @@ function ProductionRegisterContent() {
         setStageAddGoldWeight("");
         setStageAddGoldNotes("");
         setShowStageAddGoldBox(false);
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -808,6 +811,7 @@ function ProductionRegisterContent() {
         );
         setActiveProcessType(moveTargetStage as ProcessType);
         setMoveTargetStage("");
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -894,6 +898,7 @@ function ProductionRegisterContent() {
         setMeenaWeight("");
         setRemovedStoneWeight("");
         setMarkExtraAsMeena(true);
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -931,6 +936,7 @@ function ProductionRegisterContent() {
         setActionSuccess(
           `Returned ${data.returnedWeight} g unused to Admin. Net Filing IN is now ${data.netIssuedWeight} g.`
         );
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -968,6 +974,7 @@ function ProductionRegisterContent() {
         setActionSuccess(
           `Corrected Filing IN to ${data.netIssuedWeight} g (adjustment ${data.deltaWeight} g).`
         );
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -1119,6 +1126,7 @@ function ProductionRegisterContent() {
             PROCESS_DISPLAY_LABELS[activeProcessObj.processType]
           }: Loss ${data.rawLossWeight} g (${data.fineLossWeight} g fine)`
         );
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
@@ -1187,6 +1195,7 @@ function ProductionRegisterContent() {
             data.cumulativeFilingIn
           } g.`
         );
+        lastSyncedOrderIdRef.current = null;
         await loadRegister();
       }
     } finally {
