@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
         actor.role === "OWNER_ADMIN"
           ? getAdminMakingChargeSummary(actor.organizationId, {
               filter: sp.get("makingFilter"),
+              sheetId: sp.get("makingSheetId"),
               month: sp.get("month"),
               from: sp.get("from"),
               to: sp.get("to"),
@@ -98,6 +99,9 @@ export async function GET(req: NextRequest) {
         .reduce((s, o) => s + Number(o.initialIssuedMetalWeight || 0), 0)
         .toFixed(3),
       totalLossWeight: (lossByFolderKey.get(id) ?? 0).toFixed(3),
+      ...(actor.role === "OWNER_ADMIN"
+        ? { totalMakingCharge: adminMakingCharge?.bySheetTotals?.[id] ?? "0.000" }
+        : {}),
     });
 
     const folderSummaries = [

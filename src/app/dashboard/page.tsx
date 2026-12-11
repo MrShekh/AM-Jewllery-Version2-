@@ -128,9 +128,11 @@ export default function DashboardPage() {
       completedCount: number;
       totalIssuedWeight: string;
       totalLossWeight: string;
+      totalMakingCharge?: string;
     }>
   >([]);
   const [makingFilter, setMakingFilter] = useState<MakingChargeFilter>("today");
+  const [makingSheetId, setMakingSheetId] = useState<string>("ALL");
   const [makingMonth, setMakingMonth] = useState<string>(() =>
     getKolkataMonthKey(new Date())
   );
@@ -158,6 +160,7 @@ export default function DashboardPage() {
 
   const buildDashboardUrl = (
     filter: MakingChargeFilter,
+    sheetId: string,
     month: string,
     from: string,
     to: string,
@@ -168,6 +171,7 @@ export default function DashboardPage() {
   ) => {
     const qs = new URLSearchParams({
       makingFilter: filter,
+      makingSheetId: sheetId,
       castingFilter: cFilter,
     });
     if (filter === "month" && month) qs.set("month", month);
@@ -187,6 +191,7 @@ export default function DashboardPage() {
     force = false,
     override?: {
       filter?: MakingChargeFilter;
+      sheetId?: string;
       month?: string;
       from?: string;
       to?: string;
@@ -197,6 +202,7 @@ export default function DashboardPage() {
     }
   ) => {
     const activeFilter = override?.filter ?? makingFilter;
+    const activeSheetId = override?.sheetId ?? makingSheetId;
     const activeMonth = override?.month ?? makingMonth;
     const activeFrom = override?.from ?? makingFrom;
     const activeTo = override?.to ?? makingTo;
@@ -206,6 +212,7 @@ export default function DashboardPage() {
     const activeCastingTo = override?.castingTo ?? castingTo;
     const dashUrl = buildDashboardUrl(
       activeFilter,
+      activeSheetId,
       activeMonth,
       activeFrom,
       activeTo,
@@ -233,10 +240,15 @@ export default function DashboardPage() {
             completedCount: number;
             totalIssuedWeight: string;
             totalLossWeight: string;
+            totalMakingCharge?: string;
           }>;
           error?: string;
         }>(dashUrl, {
-          force: force || activeFilter !== "today" || activeCastingFilter !== "today",
+          force:
+            force ||
+            activeFilter !== "today" ||
+            activeSheetId !== "ALL" ||
+            activeCastingFilter !== "today",
         }),
       ]);
       if (actor) setUser(actor);
@@ -366,6 +378,12 @@ export default function DashboardPage() {
                   <div className="text-[11px] font-mono text-slate-700 mt-0.5">
                     Issued: {f.totalIssuedWeight}g • Loss: {f.totalLossWeight}g
                   </div>
+                  {user?.role === "OWNER_ADMIN" &&
+                    f.totalMakingCharge !== undefined && (
+                      <div className="text-[11px] font-mono font-bold text-emerald-700 mt-0.5">
+                        Making: {formatWeight3(f.totalMakingCharge)}g
+                      </div>
+                    )}
                 </div>
               ))}
             </div>
@@ -431,20 +449,57 @@ export default function DashboardPage() {
                       <span className="text-xs font-medium text-slate-600">
                         ({adminMakingCharge.billCount}{" "}
                         {adminMakingCharge.billCount === 1 ? "bill" : "bills"} •{" "}
-                        {adminMakingCharge.fromDate === adminMakingCharge.toDate
+                        {adminMakingCharge.filter === "all"
+                          ? "All Dates"
+                          : adminMakingCharge.fromDate === adminMakingCharge.toDate
                           ? adminMakingCharge.fromDate
                           : `${adminMakingCharge.fromDate} to ${adminMakingCharge.toDate}`}
+                        {makingSheetId !== "ALL"
+                          ? ` • ${
+                              folderSummaries.find((f) => f.id === makingSheetId)
+                                ?.title || "Selected Folder"
+                            }`
+                          : ""}
                         )
                       </span>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={makingSheetId}
+                      onChange={(e) => {
+                        const nextSheet = e.target.value;
+                        const nextFilter =
+                          nextSheet !== "ALL" && makingFilter === "today"
+                            ? "all"
+                            : makingFilter;
+                        setMakingSheetId(nextSheet);
+                        if (nextFilter !== makingFilter) {
+                          setMakingFilter(nextFilter);
+                        }
+                        void loadData(true, {
+                          sheetId: nextSheet,
+                          filter: nextFilter,
+                        });
+                      }}
+                      className="px-2 py-1 text-xs font-semibold border border-amber-300 rounded-xs bg-amber-50/70 text-slate-900"
+                      title="Filter Making Charge by Order Folder / Sheet"
+                    >
+                      <option value="ALL">Folder: All Folders</option>
+                      {folderSummaries.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          Folder: {f.title}
+                        </option>
+                      ))}
+                    </select>
+
                     {(
                       [
                         ["today", "Today"],
                         ["month", "Monthly"],
                         ["range", "Date Range"],
+                        ["all", "All Dates"],
                       ] as const
                     ).map(([fId, fLabel]) => (
                       <button
@@ -533,6 +588,7 @@ export default function DashboardPage() {
                         <tr className="border-b border-slate-200 text-left text-[11px] text-slate-500">
                           <th className="py-1">Bill #</th>
                           <th className="py-1">Customer</th>
+                          <th className="py-1">Folder / Sheet</th>
                           <th className="py-1">Date</th>
                           <th className="py-1 text-right">Making Charge (g)</th>
                         </tr>
@@ -554,6 +610,9 @@ export default function DashboardPage() {
                               ) : (
                                 b.customerName || "—"
                               )}
+                            </td>
+                            <td className="py-1 text-slate-600">
+                              {b.sheetLabel || "—"}
                             </td>
                             <td className="py-1 font-mono text-slate-600">
                               {b.billDate}
