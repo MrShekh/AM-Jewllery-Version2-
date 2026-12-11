@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError, ValidationError } from "@/lib/domain/errors";
 import type { ActorContext } from "@/lib/domain/types";
+import { smartFilterAndRank } from "@/lib/smart-search";
 
 export const DEFAULT_CATALOGUE_CATEGORIES = [
   { code: "LADIES_RING", name: "Ladies Ring", sortOrder: 1 },
@@ -90,17 +91,6 @@ export async function queryCatalogueDesigns(
 
   const andClauses: Prisma.CatalogueDesignWhereInput[] = [];
 
-  if (query.search && query.search.trim()) {
-    const q = query.search.trim();
-    andClauses.push({
-      OR: [
-        { code: { contains: q, mode: "insensitive" } },
-        { name: { contains: q, mode: "insensitive" } },
-        { categoryName: { contains: q, mode: "insensitive" } },
-      ],
-    });
-  }
-
   if (
     query.minWeight !== undefined &&
     Number.isFinite(query.minWeight) &&
@@ -143,6 +133,62 @@ export async function queryCatalogueDesigns(
 
   if (andClauses.length > 0) {
     where.AND = andClauses;
+  }
+
+  const hasSearch = Boolean(query.search && query.search.trim());
+
+  if (hasSearch) {
+    const [allMatching, categories, purities] = await Promise.all([
+      prisma.catalogueDesign.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { code: "asc" }],
+      }),
+      ensureDefaultCatalogueCategories(actor.organizationId),
+      prisma.purityDefinition.findMany({
+        where: { organizationId: actor.organizationId, isActive: true },
+        orderBy: [{ sortOrder: "asc" }, { touchPercent: "desc" }],
+      }),
+    ]);
+
+    const ranked = smartFilterAndRank(allMatching, query.search!.trim(), (d) => [
+      { text: d.code, weight: 1.4 },
+      { text: d.name, weight: 1.35 },
+      { text: d.categoryName, weight: 1.1 },
+      { text: d.description || "", weight: 0.7 },
+    ]);
+
+    const total = ranked.length;
+    const sliced = ranked.slice((page - 1) * pageSize, page * pageSize);
+
+    return {
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      items: sliced.map((d) => ({
+        id: d.id,
+        code: d.code,
+        name: d.name,
+        categoryId: d.categoryId,
+        categoryName: d.categoryName,
+        thumbnailUrl: d.thumbnailUrl,
+        photos: safeJsonArray(d.photosJson),
+        approxWeightMin: d.approxWeightMin ? Number(d.approxWeightMin).toFixed(3) : null,
+        approxWeightMax: d.approxWeightMax ? Number(d.approxWeightMax).toFixed(3) : null,
+        supportedSizes: safeJsonArray(d.supportedSizesJson),
+        supportedPurityIds: safeJsonArray(d.supportedPurityIdsJson),
+        description: d.description || "",
+        status: d.status,
+        updatedAt: d.updatedAt.toISOString(),
+      })),
+      categories: categories.filter((c) => c.isActive),
+      purities: purities.map((p) => ({
+        id: p.id,
+        code: p.code,
+        displayLabel: formatPurityDisplay(p),
+        touchPercent: Number(p.touchPercent).toFixed(2),
+      })),
+    };
   }
 
   const [total, items, categories, purities] = await Promise.all([

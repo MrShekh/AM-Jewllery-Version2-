@@ -38,6 +38,7 @@ import {
   getCachedActor,
   getCachedJson,
 } from "@/lib/client-cache";
+import { smartFilterAndRank } from "@/lib/smart-search";
 
 interface RegisterProcessItem {
   id: string;
@@ -221,7 +222,6 @@ function ProductionRegisterContent() {
   // Register filters
   const [monthKey, setMonthKey] = useState<string>("ALL");
   const [search, setSearch] = useState<string>("");
-  const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("ACTIVE");
   const [purityFilter, setPurityFilter] = useState<string>("ALL");
   const [processFilter, setProcessFilter] = useState<string>("");
@@ -242,11 +242,6 @@ function ProductionRegisterContent() {
     []
   );
   const [printMode, setPrintMode] = useState<"SINGLE" | "BATCH">("SINGLE");
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 220);
-    return () => clearTimeout(t);
-  }, [search]);
 
   // Column group visibility
   const [showFilingCols, setShowFilingCols] = useState(true);
@@ -382,7 +377,6 @@ function ProductionRegisterContent() {
     async (force = false) => {
       const qs = new URLSearchParams();
       if (monthKey && monthKey !== "ALL") qs.set("monthKey", monthKey);
-      if (debouncedSearch.trim()) qs.set("search", debouncedSearch.trim());
       qs.set("status", "ALL");
       if (purityFilter && purityFilter !== "ALL")
         qs.set("purityId", purityFilter);
@@ -479,7 +473,6 @@ function ProductionRegisterContent() {
       router,
       orderIdFromUrl,
       monthKey,
-      debouncedSearch,
       purityFilter,
       processFilter,
     ]
@@ -1506,15 +1499,29 @@ function ProductionRegisterContent() {
   }, [sheetRows, getEffectivePrintCount, getOrderLocation]);
 
   const displayRows = useMemo(() => {
-    if (locationFilter === "ALL") return sheetRows;
-    if (locationFilter === "NOT_PRINTED") {
-      return sheetRows.filter((r) => getEffectivePrintCount(r) === 0);
-    }
-    if (locationFilter === "PRINTED") {
-      return sheetRows.filter((r) => getEffectivePrintCount(r) > 0);
-    }
-    return sheetRows.filter((r) => getOrderLocation(r).type === locationFilter);
-  }, [sheetRows, locationFilter, getEffectivePrintCount, getOrderLocation]);
+    const byLocation =
+      locationFilter === "ALL"
+        ? sheetRows
+        : locationFilter === "NOT_PRINTED"
+        ? sheetRows.filter((r) => getEffectivePrintCount(r) === 0)
+        : locationFilter === "PRINTED"
+        ? sheetRows.filter((r) => getEffectivePrintCount(r) > 0)
+        : sheetRows.filter((r) => getOrderLocation(r).type === locationFilter);
+
+    const q = search.trim();
+    if (!q) return byLocation;
+    return smartFilterAndRank(byLocation, q, (r) => [
+      { text: r.order.bagNumber, weight: 1.5 },
+      { text: r.customer.name, weight: 1.35 },
+      { text: r.customer.customerCode, weight: 1.1 },
+      { text: r.order.orderName, weight: 1.2 },
+      {
+        text: r.processes.map((p) => p.karigar?.name || "").join(" "),
+        weight: 1.0,
+      },
+      { text: r.purity.displayLabel, weight: 0.85 },
+    ]);
+  }, [sheetRows, locationFilter, search, getEffectivePrintCount, getOrderLocation]);
 
   const markOrdersPrinted = useCallback(async (orderIds: string[]) => {
     if (orderIds.length === 0) return;
@@ -2490,6 +2497,7 @@ function ProductionRegisterContent() {
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="search"
+                data-page-search="true"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
@@ -2499,11 +2507,13 @@ function ProductionRegisterContent() {
                       .toLowerCase()
                       .replace(/^bag\s*#?/i, "")
                       .replace(/^#/, "");
-                    const exact = rows.find(
+                    const exact = displayRows.find(
                       (r) => r.order.bagNumber.toLowerCase() === cleanQ
                     );
                     if (exact) {
                       selectOrder(exact.order.id);
+                    } else if (displayRows.length > 0) {
+                      selectOrder(displayRows[0].order.id);
                     }
                   }
                 }}
@@ -2551,7 +2561,7 @@ function ProductionRegisterContent() {
                   const csvQs = new URLSearchParams();
                   csvQs.set("format", "csv_register");
                   if (monthKey && monthKey !== "ALL") csvQs.set("monthKey", monthKey);
-                  if (debouncedSearch.trim()) csvQs.set("search", debouncedSearch.trim());
+                  if (search.trim()) csvQs.set("search", search.trim());
                   if (statusFilter && statusFilter !== "ALL") csvQs.set("status", statusFilter);
                   if (purityFilter && purityFilter !== "ALL") csvQs.set("purityId", purityFilter);
                   if (processFilter) csvQs.set("processType", processFilter);

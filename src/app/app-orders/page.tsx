@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppShell, AppShellUser } from "@/components/AppShell";
 import { fetchActorCached } from "@/lib/client-cache";
+import { smartFilterAndRank } from "@/lib/smart-search";
 import {
   RefreshCw,
   Send,
@@ -313,8 +314,7 @@ export default function AppOrdersManagerPage() {
 
   const filteredRequests = useMemo(() => {
     if (!data) return [];
-    const q = searchQuery.trim().toLowerCase();
-    return data.requests.filter((r) => {
+    const statusFiltered = data.requests.filter((r) => {
       if (reqFilter === "TODAY" && !r.submittedAt.startsWith(todayYmd)) {
         return false;
       }
@@ -325,18 +325,19 @@ export default function AppOrdersManagerPage() {
       ) {
         return false;
       }
-      if (q) {
-        const matchCust =
-          r.customer.name.toLowerCase().includes(q) ||
-          r.customer.customerCode.toLowerCase().includes(q);
-        const matchReq = r.requestNumber.toLowerCase().includes(q);
-        const matchItem = r.items.some((it) =>
-          (it.designSnapshot?.name || "").toLowerCase().includes(q)
-        );
-        if (!matchCust && !matchReq && !matchItem) return false;
-      }
       return true;
     });
+    const q = searchQuery.trim();
+    if (!q) return statusFiltered;
+    return smartFilterAndRank(statusFiltered, q, (r) => [
+      { text: r.customer.name, weight: 1.4 },
+      { text: r.requestNumber, weight: 1.3 },
+      { text: r.customer.customerCode, weight: 1.1 },
+      {
+        text: r.items.map((it) => it.designSnapshot?.name || "").join(" "),
+        weight: 1.0,
+      },
+    ]);
   }, [data, reqFilter, searchQuery, todayYmd]);
 
   // Group filtered requests into Customer-wise cards
@@ -656,6 +657,7 @@ export default function AppOrdersManagerPage() {
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
+                  data-page-search="true"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search customer or request #..."
@@ -1275,6 +1277,7 @@ export default function AppOrdersManagerPage() {
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
+                  data-page-search="true"
                   value={customerDirSearch}
                   onChange={(e) => setCustomerDirSearch(e.target.value)}
                   placeholder="Search name, phone, city..."
@@ -1288,15 +1291,18 @@ export default function AppOrdersManagerPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {(data.appCustomers || [])
-                  .filter((c) => {
-                    const q = customerDirSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return `${c.name} ${c.loginName || ""} ${c.customerCode} ${c.phone || ""} ${c.loginEmail || c.email || ""} ${c.address || ""}`
-                      .toLowerCase()
-                      .includes(q);
-                  })
-                  .map((c) => (
+                {smartFilterAndRank(
+                  data.appCustomers || [],
+                  customerDirSearch,
+                  (c) => [
+                    { text: c.name, weight: 1.4 },
+                    { text: c.loginName || "", weight: 1.3 },
+                    { text: c.customerCode, weight: 1.1 },
+                    { text: c.phone || "", weight: 1.0 },
+                    { text: c.loginEmail || c.email || "", weight: 0.9 },
+                    { text: c.address || "", weight: 0.8 },
+                  ]
+                ).map((c) => (
                   <div
                     key={c.userId}
                     className="p-3.5 border border-stone-200/90 rounded-2xl bg-[#FAF9F6]/60 flex items-start gap-3"
@@ -1916,6 +1922,7 @@ export default function AppOrdersManagerPage() {
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
+                  data-page-search="true"
                   value={inviteSearch}
                   onChange={(e) => setInviteSearch(e.target.value)}
                   placeholder="Search customer name, code, phone..."
@@ -1924,13 +1931,11 @@ export default function AppOrdersManagerPage() {
               </div>
 
               <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden max-h-[460px] overflow-y-auto">
-                {customers
-                  .filter((c) => {
-                    const q = inviteSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return `${c.name} ${c.customerCode} ${c.phone || ""}`.toLowerCase().includes(q);
-                  })
-                  .map((c) => {
+                {smartFilterAndRank(customers, inviteSearch, (c) => [
+                  { text: c.name, weight: 1.4 },
+                  { text: c.customerCode, weight: 1.2 },
+                  { text: c.phone || "", weight: 1.1 },
+                ]).map((c) => {
                     const customerLogins = linkedCustomerUsers.filter(
                       (u) => u.customerId === c.id
                     );

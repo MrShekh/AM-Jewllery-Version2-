@@ -21,6 +21,7 @@ import type {
   KarigarDirectorySummary,
   KarigarRowStats,
 } from "@/lib/directory-stats";
+import { smartFilterAndRank } from "@/lib/smart-search";
 
 interface CustomerRow {
   id: string;
@@ -244,15 +245,7 @@ function DirectoryContent() {
   }, [loadData]);
 
   const filteredCustomers = useMemo(() => {
-    const q = searchCustomer.trim().toLowerCase();
-    return customers.filter((c) => {
-      if (q) {
-        const matchesQuery =
-          c.name.toLowerCase().includes(q) ||
-          c.customerCode.toLowerCase().includes(q) ||
-          (c.phone || "").toLowerCase().includes(q);
-        if (!matchesQuery) return false;
-      }
+    const statusFiltered = customers.filter((c) => {
       const stats = byCustomer[c.id];
       if (customerFilter === "PENDING") {
         return Number(stats?.pendingFineGold || 0) > 0 || Number(stats?.pendingCashRupees || 0) > 0;
@@ -262,17 +255,23 @@ function DirectoryContent() {
       }
       return true;
     });
+    const q = searchCustomer.trim();
+    if (!q) return statusFiltered;
+    return smartFilterAndRank(statusFiltered, q, (c) => [
+      { text: c.name, weight: 1.4 },
+      { text: c.customerCode, weight: 1.2 },
+      { text: c.phone || "", weight: 1.1 },
+    ]);
   }, [customers, searchCustomer, customerFilter, byCustomer]);
 
   const filteredKarigars = useMemo(() => {
-    const q = searchKarigar.trim().toLowerCase();
+    const q = searchKarigar.trim();
     if (!q) return karigars;
-    return karigars.filter(
-      (k) =>
-        k.name.toLowerCase().includes(q) ||
-        k.karigarCode.toLowerCase().includes(q) ||
-        (k.phone || "").toLowerCase().includes(q)
-    );
+    return smartFilterAndRank(karigars, q, (k) => [
+      { text: k.name, weight: 1.4 },
+      { text: k.karigarCode, weight: 1.2 },
+      { text: k.phone || "", weight: 1.1 },
+    ]);
   }, [karigars, searchKarigar]);
 
   function handlePrintCustomerSummary() {
@@ -730,6 +729,7 @@ function DirectoryContent() {
               <div className="flex items-center gap-2">
                 <input
                   type="search"
+                  data-page-search="true"
                   value={searchCustomer}
                   onChange={(e) => setSearchCustomer(e.target.value)}
                   placeholder="Search customer name / code / phone..."
@@ -950,6 +950,7 @@ function DirectoryContent() {
               </h2>
               <input
                 type="search"
+                data-page-search="true"
                 value={searchKarigar}
                 onChange={(e) => setSearchKarigar(e.target.value)}
                 placeholder="Search karigar name / code..."

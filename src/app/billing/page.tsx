@@ -4,6 +4,8 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from "reac
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppShell, AppShellUser } from "@/components/AppShell";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { smartFilterAndRank } from "@/lib/smart-search";
 import { Printer, Plus, Trash2, CheckCircle2, AlertTriangle, Share2, Download, FileText } from "lucide-react";
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
@@ -1558,22 +1560,24 @@ function BillingWorkspaceInner() {
             </button>
             <div className="flex items-center gap-2">
               <label className="text-xs font-semibold text-slate-700">Customer:</label>
-              <select
-                value={customerId}
-                onChange={(e) => {
-                  setCustomerId(e.target.value);
-                  setSelectedOrderLines({});
-                  setDraftId(undefined);
-                }}
-                className="px-2 py-1.5 text-xs border border-slate-300 rounded-xs bg-white min-w-[220px]"
-              >
-                <option value="">-- All Customers --</option>
-                {customerSummaries.map((c) => (
-                  <option key={c.customerId} value={c.customerId}>
-                    {c.name} ({c.customerCode})
-                  </option>
-                ))}
-              </select>
+              <div className="min-w-[240px]">
+                <SearchableSelect
+                  value={customerId}
+                  onChange={(val) => {
+                    setCustomerId(val);
+                    setSelectedOrderLines({});
+                    setDraftId(undefined);
+                  }}
+                  emptyOptionLabel="-- All Customers --"
+                  searchPlaceholder="Type customer name or code (e.g. suvam)..."
+                  options={customerSummaries.map((c) => ({
+                    value: c.customerId,
+                    label: c.name,
+                    sublabel: c.customerCode,
+                    searchText: c.phone || "",
+                  }))}
+                />
+              </div>
               {customerId && (
                 <Link
                   href={`/customers/${customerId}`}
@@ -1772,14 +1776,14 @@ function BillingWorkspaceInner() {
 
             {billType === "ORDER_DELIVERY" ? (() => {
               const eligibleOrders = orders.filter((o) => o.eligibility === "ELIGIBLE");
-              const q = orderSearch.trim().toLowerCase();
+              const q = orderSearch.trim();
               const baseList = orderFilterMode === "ELIGIBLE" ? eligibleOrders : orders;
               const filteredOrders = q
-                ? baseList.filter(
-                    (o) =>
-                      o.bagNumber.toLowerCase().includes(q) ||
-                      o.orderName.toLowerCase().includes(q)
-                  )
+                ? smartFilterAndRank(baseList, q, (o) => [
+                    { text: o.bagNumber, weight: 1.5 },
+                    { text: o.orderName, weight: 1.3 },
+                    { text: o.purityLabel, weight: 0.9 },
+                  ])
                 : baseList;
               const selectedCount = Object.keys(selectedOrderLines).length;
 
@@ -1819,6 +1823,7 @@ function BillingWorkspaceInner() {
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
+                      data-page-search="true"
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
                       placeholder="Search Bag # or Name..."

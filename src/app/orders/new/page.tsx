@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell, AppShellUser } from "@/components/AppShell";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import {
   AdDetail,
   ManufacturingWorksheetPreview,
@@ -472,18 +473,17 @@ export default function NewOrderPage() {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Select Customer *
                 </label>
-                <select
+                <SearchableSelect
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-xs bg-white"
-                >
-                  <option value="">-- Unknown / Assign Later --</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.customerCode})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setCustomerId(val)}
+                  emptyOptionLabel="-- Unknown / Assign Later --"
+                  searchPlaceholder="Search customer name or code (e.g. suvam)..."
+                  options={customers.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    sublabel: c.customerCode,
+                  }))}
+                />
               </div>
               <div className="sm:col-span-4">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">

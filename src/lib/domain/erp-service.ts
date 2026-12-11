@@ -29,6 +29,7 @@ import {
   ValidationError,
 } from "./errors";
 import { ErpRepository, ErpTransactionContext } from "./repository";
+import { smartFilterAndRank } from "../smart-search";
 import {
   ActorContext,
   BillingBasis,
@@ -1029,13 +1030,11 @@ export class ErpDomainService {
     return this.repo.runReadOnly(async (tx) => {
       const all = await tx.listCustomers(validActor.organizationId);
       if (!search || !search.trim()) return all;
-      const q = search.trim().toLowerCase();
-      return all.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.customerCode.toLowerCase().includes(q) ||
-          (c.phone && c.phone.toLowerCase().includes(q))
-      );
+      return smartFilterAndRank(all, search, (c) => [
+        { text: c.name, weight: 1.4 },
+        { text: c.customerCode, weight: 1.2 },
+        { text: c.phone || "", weight: 1.0 },
+      ]);
     });
   }
 
@@ -1096,13 +1095,11 @@ export class ErpDomainService {
     return this.repo.runReadOnly(async (tx) => {
       const all = await tx.listKarigars(validActor.organizationId);
       if (!search || !search.trim()) return all;
-      const q = search.trim().toLowerCase();
-      return all.filter(
-        (k) =>
-          k.name.toLowerCase().includes(q) ||
-          k.karigarCode.toLowerCase().includes(q) ||
-          (k.phone && k.phone.toLowerCase().includes(q))
-      );
+      return smartFilterAndRank(all, search, (k) => [
+        { text: k.name, weight: 1.4 },
+        { text: k.karigarCode, weight: 1.2 },
+        { text: k.phone || "", weight: 1.0 },
+      ]);
     });
   }
 
@@ -5118,29 +5115,27 @@ export class ErpDomainService {
           );
           if (!hasProc) return false;
         }
-        if (filters?.search && filters.search.trim()) {
-          const rawQ = filters.search.trim().toLowerCase();
-          const q = rawQ.replace(/^bag\s*#?/i, "").replace(/^#/, "").trim();
-          const matchBag =
-            r.order.bagNumber.toLowerCase().includes(rawQ) ||
-            (q.length > 0 && r.order.bagNumber.toLowerCase().includes(q));
-          const matchOrder = r.order.orderName.toLowerCase().includes(rawQ);
-          const matchCustomer =
-            r.customer.name.toLowerCase().includes(rawQ) ||
-            r.customer.customerCode.toLowerCase().includes(rawQ);
-          const matchKarigar = r.processes.some(
-            (p) => p.karigar && p.karigar.name.toLowerCase().includes(rawQ)
-          );
-          if (!matchBag && !matchOrder && !matchCustomer && !matchKarigar) {
-            return false;
-          }
-        }
         return true;
       });
 
+      const searchFiltered =
+        filters?.search && filters.search.trim()
+          ? smartFilterAndRank(filtered, filters.search, (r) => [
+              { text: r.order.bagNumber, weight: 1.5 },
+              { text: r.customer.name, weight: 1.35 },
+              { text: r.customer.customerCode, weight: 1.1 },
+              { text: r.order.orderName, weight: 1.2 },
+              {
+                text: r.processes.map((p) => p.karigar?.name || "").join(" "),
+                weight: 1.0,
+              },
+              { text: r.purity.displayLabel, weight: 0.85 },
+            ])
+          : filtered;
+
       return {
         availableMonths,
-        rows: filtered,
+        rows: searchFiltered,
       };
     });
   }

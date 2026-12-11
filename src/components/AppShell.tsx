@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -24,13 +24,22 @@ import {
   ShoppingBag,
   BookOpen,
   CalendarClock,
+  Search,
+  Keyboard,
 } from "lucide-react";
 import jsQR from "jsqr";
 import { StagingBanner } from "@/components/StagingBanner";
 import {
   clearAllClientCache,
+  fetchCachedJson,
   installMutationCacheInvalidator,
 } from "@/lib/client-cache";
+import { smartFilterAndRank } from "@/lib/smart-search";
+import {
+  GO_TO_SHORTCUTS,
+  SHORTCUT_GROUPS,
+  isMacPlatform,
+} from "@/lib/keyboard-shortcuts";
 
 export interface AppShellUser {
   userId: string;
@@ -67,6 +76,39 @@ export const AppShell: React.FC<{
   const mountedAtRef = useRef<number>(Date.now());
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const handleResolveRef = useRef<(rawValue: string) => Promise<void>>(async () => {});
+  const lastScannerKeyAtRef = useRef<number>(0);
+
+  // Global Quick Search (Ctrl+K / Cmd+K) & Keyboard Shortcuts
+  const [isMac, setIsMac] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState("");
+  const [quickHighlight, setQuickHighlight] = useState(0);
+  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickOrders, setQuickOrders] = useState<
+    Array<{
+      id: string;
+      bagNumber: string;
+      orderName: string;
+      customerName: string;
+      purityLabel: string;
+      status: string;
+    }>
+  >([]);
+  const [quickCustomers, setQuickCustomers] = useState<
+    Array<{ id: string; name: string; customerCode: string; phone?: string | null }>
+  >([]);
+  const [quickKarigars, setQuickKarigars] = useState<
+    Array<{ id: string; name: string; karigarCode: string; phone?: string | null }>
+  >([]);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [goChordActive, setGoChordActive] = useState(false);
+  const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const goChordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const goChordActiveRef = useRef(false);
+
+  useEffect(() => {
+    setIsMac(isMacPlatform());
+  }, []);
 
   useEffect(() => {
     installMutationCacheInvalidator();
@@ -158,6 +200,9 @@ export const AppShell: React.FC<{
 
       const now = Date.now();
       const timeoutMs = isFormField ? 85 : 120;
+      if (now - lastKeyTime <= 140) {
+        lastScannerKeyAtRef.current = now;
+      }
       if (now - lastKeyTime > timeoutMs || (isFormField && formEl !== burstTarget)) {
         buffer = "";
         burstTarget = formEl;
@@ -205,6 +250,262 @@ export const AppShell: React.FC<{
     window.addEventListener("keydown", handleGlobalKeyDown, true);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown, true);
   }, []);
+
+  // Unified Windows (Ctrl) & Mac (Cmd) + Go-To Keyboard Shortcuts
+  useEffect(() => {
+    const clearGoChord = () => {
+      goChordActiveRef.current = false;
+      setGoChordActive(false);
+      if (goChordTimerRef.current) {
+        clearTimeout(goChordTimerRef.current);
+        goChordTimerRef.current = null;
+      }
+    };
+
+    const handleShortcutKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      // Ctrl+K / Cmd+K -> Toggle Global Quick Search (works anywhere, even inside inputs)
+      if (mod && !e.altKey && lowerKey === "k") {
+        e.preventDefault();
+        clearGoChord();
+        setShortcutsOpen(false);
+        setQuickSearchOpen((v) => !v);
+        return;
+      }
+
+      // Ctrl+/ or Cmd+/ -> Toggle Shortcuts Help modal
+      if (mod && !e.altKey && e.key === "/") {
+        e.preventDefault();
+        clearGoChord();
+        setQuickSearchOpen(false);
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (e.key === "Escape") {
+        clearGoChord();
+        if (quickSearchOpen || shortcutsOpen || scannerModalOpen) {
+          setQuickSearchOpen(false);
+          setShortcutsOpen(false);
+          setScannerModalOpen(false);
+        }
+        return;
+      }
+
+      // Never trigger single-key shortcuts while typing inside an input or during a USB QR burst
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target?.isContentEditable ||
+        mod ||
+        e.altKey
+      ) {
+        return;
+      }
+      if (Date.now() - lastScannerKeyAtRef.current < 220) {
+        return;
+      }
+
+      if (goChordActiveRef.current) {
+        const route = GO_TO_SHORTCUTS.find((r) => r.key === lowerKey);
+        clearGoChord();
+        if (route) {
+          e.preventDefault();
+          router.push(route.href);
+        }
+        return;
+      }
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setQuickSearchOpen(false);
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (e.key === "/") {
+        const searchInput =
+          (document.querySelector(
+            'input[data-page-search="true"]:not([disabled])'
+          ) as HTMLInputElement | null) ||
+          (document.querySelector(
+            'input[type="search"]:not([disabled])'
+          ) as HTMLInputElement | null);
+        if (searchInput) {
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select();
+        }
+        return;
+      }
+
+      if (lowerKey === "g" && !e.shiftKey) {
+        goChordActiveRef.current = true;
+        setGoChordActive(true);
+        if (goChordTimerRef.current) clearTimeout(goChordTimerRef.current);
+        goChordTimerRef.current = setTimeout(() => {
+          goChordActiveRef.current = false;
+          setGoChordActive(false);
+        }, 1100);
+      }
+    };
+
+    window.addEventListener("keydown", handleShortcutKeyDown);
+    return () => {
+      clearGoChord();
+      window.removeEventListener("keydown", handleShortcutKeyDown);
+    };
+  }, [router, quickSearchOpen, shortcutsOpen, scannerModalOpen]);
+
+  // Lazy-load data for Global Quick Search only when opened
+  useEffect(() => {
+    if (!quickSearchOpen) return;
+    setQuickHighlight(0);
+    const t = setTimeout(() => quickSearchInputRef.current?.focus(), 15);
+    let active = true;
+    setQuickLoading(true);
+    Promise.all([
+      fetchCachedJson<{
+        ok?: boolean;
+        rows?: Array<{
+          order: { id: string; bagNumber: string; orderName: string; status: string };
+          customer: { name: string };
+          purity: { displayLabel: string };
+        }>;
+      }>("/api/orders?status=ALL&sheetId=ALL", { ttlMs: 60_000 }).catch(() => null),
+      fetchCachedJson<{
+        ok?: boolean;
+        customers?: Array<{ id: string; name: string; customerCode: string; phone?: string | null }>;
+      }>("/api/customers", { ttlMs: 60_000 }).catch(() => null),
+      fetchCachedJson<{
+        ok?: boolean;
+        karigars?: Array<{ id: string; name: string; karigarCode: string; phone?: string | null }>;
+      }>("/api/karigars", { ttlMs: 60_000 }).catch(() => null),
+    ])
+      .then(([ord, cust, kar]) => {
+        if (!active) return;
+        if (ord?.ok && ord.rows) {
+          setQuickOrders(
+            ord.rows.map((r) => ({
+              id: r.order.id,
+              bagNumber: r.order.bagNumber,
+              orderName: r.order.orderName,
+              customerName: r.customer.name,
+              purityLabel: r.purity.displayLabel,
+              status: r.order.status,
+            }))
+          );
+        }
+        if (cust?.ok && cust.customers) {
+          setQuickCustomers(cust.customers);
+        }
+        if (kar?.ok && kar.karigars) {
+          setQuickKarigars(kar.karigars);
+        }
+      })
+      .finally(() => {
+        if (active) setQuickLoading(false);
+      });
+
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [quickSearchOpen]);
+
+  const quickResults = useMemo(() => {
+    const q = quickQuery.trim();
+    type QuickItem = {
+      id: string;
+      kind: "PAGE" | "BAG" | "CUSTOMER" | "KARIGAR";
+      title: string;
+      subtitle: string;
+      href: string;
+    };
+
+    const pageItems: QuickItem[] = GO_TO_SHORTCUTS.map((r) => ({
+      id: `page_${r.href}`,
+      kind: "PAGE",
+      title: r.label,
+      subtitle: `Shortcut: G then ${r.key.toUpperCase()}`,
+      href: r.href,
+    }));
+
+    if (!q) {
+      return pageItems;
+    }
+
+    const matchedPages = smartFilterAndRank(GO_TO_SHORTCUTS, q, (r) => [
+      { text: r.label, weight: 1.2 },
+      { text: r.keywords, weight: 0.9 },
+    ])
+      .slice(0, 3)
+      .map<QuickItem>((r) => ({
+        id: `page_${r.href}`,
+        kind: "PAGE",
+        title: r.label,
+        subtitle: `Page · G then ${r.key.toUpperCase()}`,
+        href: r.href,
+      }));
+
+    const matchedCustomers = smartFilterAndRank(quickCustomers, q, (c) => [
+      { text: c.name, weight: 1.4 },
+      { text: c.customerCode, weight: 1.2 },
+      { text: c.phone || "", weight: 1.0 },
+    ])
+      .slice(0, 6)
+      .map<QuickItem>((c) => ({
+        id: `cust_${c.id}`,
+        kind: "CUSTOMER",
+        title: c.name,
+        subtitle: `Customer · ${c.customerCode}${c.phone ? ` · ${c.phone}` : ""}`,
+        href: `/customers/${c.id}`,
+      }));
+
+    const matchedKarigars = smartFilterAndRank(quickKarigars, q, (k) => [
+      { text: k.name, weight: 1.4 },
+      { text: k.karigarCode, weight: 1.2 },
+      { text: k.phone || "", weight: 1.0 },
+    ])
+      .slice(0, 4)
+      .map<QuickItem>((k) => ({
+        id: `kar_${k.id}`,
+        kind: "KARIGAR",
+        title: k.name,
+        subtitle: `Karigar · ${k.karigarCode}`,
+        href: `/karigars/${k.id}`,
+      }));
+
+    const matchedOrders = smartFilterAndRank(quickOrders, q, (o) => [
+      { text: o.bagNumber, weight: 1.5 },
+      { text: o.customerName, weight: 1.3 },
+      { text: o.orderName, weight: 1.2 },
+      { text: o.purityLabel, weight: 0.9 },
+    ])
+      .slice(0, 8)
+      .map<QuickItem>((o) => ({
+        id: `ord_${o.id}`,
+        kind: "BAG",
+        title: `Bag #${o.bagNumber} — ${o.orderName}`,
+        subtitle: `${o.customerName} · ${o.purityLabel} · ${o.status}`,
+        href: `/production-register?order=${encodeURIComponent(o.id)}`,
+      }));
+
+    // Rank Bag matches first if query looks numeric/bag#, otherwise Customers + Bags + Karigars + Pages
+    const isBagLike = /^#?\d+$|^bag\s*#?\d+/i.test(q);
+    return isBagLike
+      ? [...matchedOrders, ...matchedCustomers, ...matchedKarigars, ...matchedPages]
+      : [...matchedCustomers, ...matchedOrders, ...matchedKarigars, ...matchedPages];
+  }, [quickQuery, quickOrders, quickCustomers, quickKarigars]);
+
+  useEffect(() => {
+    setQuickHighlight(0);
+  }, [quickQuery]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -674,7 +975,32 @@ export const AppShell: React.FC<{
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQuickQuery("");
+                setQuickSearchOpen(true);
+              }}
+              className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-slate-600 bg-slate-100 hover:bg-slate-200/80 border border-slate-300 rounded-xs cursor-pointer"
+              title={`Quick Search (${isMac ? "⌘K" : "Ctrl+K"})`}
+            >
+              <Search className="w-3.5 h-3.5 text-slate-500" />
+              <span>Quick Find</span>
+              <kbd className="px-1.5 py-0.2 bg-white border border-slate-300 rounded-xs text-[10px] font-mono text-slate-600">
+                {isMac ? "⌘K" : "Ctrl+K"}
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              className="hidden sm:inline-flex items-center justify-center p-1.5 text-slate-600 bg-white hover:bg-slate-100 border border-slate-300 rounded-xs cursor-pointer"
+              title="Keyboard Shortcuts (?)"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -837,6 +1163,207 @@ export const AppShell: React.FC<{
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-4">
         {children}
       </main>
+
+      {/* Global Quick Search Palette (Ctrl+K / Cmd+K) */}
+      {quickSearchOpen && (
+        <div
+          onClick={() => setQuickSearchOpen(false)}
+          className="no-print hide-on-print fixed inset-0 z-50 bg-slate-900/60 flex items-start justify-center pt-16 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-300 rounded-md max-w-xl w-full shadow-2xl overflow-hidden"
+          >
+            <div className="p-3 border-b border-slate-200 flex items-center gap-2 bg-slate-50">
+              <Search className="w-4 h-4 text-slate-500 shrink-0" />
+              <input
+                ref={quickSearchInputRef}
+                type="text"
+                value={quickQuery}
+                onChange={(e) => setQuickQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setQuickHighlight((i) =>
+                      quickResults.length ? (i + 1) % quickResults.length : 0
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setQuickHighlight((i) =>
+                      quickResults.length
+                        ? (i - 1 + quickResults.length) % quickResults.length
+                        : 0
+                    );
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const chosen = quickResults[quickHighlight] || quickResults[0];
+                    if (chosen) {
+                      setQuickSearchOpen(false);
+                      setQuickQuery("");
+                      router.push(chosen.href);
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setQuickSearchOpen(false);
+                  }
+                }}
+                placeholder="Search any Bag #, Customer (e.g. suvam), Karigar, or Page..."
+                className="flex-1 text-sm bg-transparent focus:outline-none text-slate-900"
+              />
+              {quickLoading && (
+                <span className="text-[11px] text-slate-400">Loading...</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setQuickSearchOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              {quickResults.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No matching Bag, Customer, Karigar, or Page for &ldquo;{quickQuery}&rdquo;
+                </div>
+              ) : (
+                quickResults.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() => setQuickHighlight(idx)}
+                    onClick={() => {
+                      setQuickSearchOpen(false);
+                      setQuickQuery("");
+                      router.push(item.href);
+                    }}
+                    className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer ${
+                      idx === quickHighlight ? "bg-amber-50" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {item.subtitle}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-xs text-[10px] font-bold shrink-0 ${
+                        item.kind === "BAG"
+                          ? "bg-blue-100 text-blue-800"
+                          : item.kind === "CUSTOMER"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : item.kind === "KARIGAR"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {item.kind}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+
+            <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+              <span>Smart phonetic search: &ldquo;suvam&rdquo; finds &ldquo;Subham&rdquo;, &ldquo;247&rdquo; finds Bag #247</span>
+              <span>↑↓ Move · Enter Open · Esc Close</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts Help Modal (? or Ctrl+/ or Cmd+/) */}
+      {shortcutsOpen && (
+        <div
+          onClick={() => setShortcutsOpen(false)}
+          className="no-print hide-on-print fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-300 rounded-md max-w-lg w-full p-4 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Keyboard className="w-4 h-4 text-slate-800" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  Keyboard Shortcuts ({isMac ? "Mac" : "Windows"} Mode)
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-600">
+              All letter keys work identically on Windows and Mac. Use <strong>Ctrl</strong> on Windows and <strong>⌘ Command</strong> on Mac.
+            </p>
+
+            {SHORTCUT_GROUPS.map((grp) => (
+              <div key={grp.title} className="space-y-2">
+                <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                  {grp.title}
+                </h3>
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xs">
+                  {grp.items.map((item) => {
+                    const keys = isMac ? item.keysMac : item.keysWin;
+                    return (
+                      <div
+                        key={item.description}
+                        className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <span className="text-slate-700">{item.description}</span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {keys.map((k, kIdx) => (
+                            <React.Fragment key={`${item.description}-${kIdx}`}>
+                              {kIdx > 0 && (
+                                <span className="text-[10px] text-slate-400">
+                                  {grp.title.includes("Press G") ? "then" : "+"}
+                                </span>
+                              )}
+                              <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded-xs font-mono text-[11px] font-semibold text-slate-800">
+                                {k}
+                              </kbd>
+                            </React.Fragment>
+                          ))}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Go-To Chord Helper Toast */}
+      {goChordActive && (
+        <div className="no-print hide-on-print fixed bottom-4 right-4 z-50 bg-slate-900 text-white px-3.5 py-2.5 rounded-md shadow-xl text-[11px] space-y-1 max-w-sm border border-amber-500/40">
+          <div className="font-bold text-amber-300">
+            Go To Page (press next key):
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono">
+            <span><strong>H</strong> Home</span>
+            <span><strong>O</strong> Orders</span>
+            <span><strong>N</strong> New Order</span>
+            <span><strong>C</strong> Customers</span>
+            <span><strong>K</strong> Karigars</span>
+            <span><strong>S</strong> Gold Stock</span>
+            <span><strong>B</strong> Bills</span>
+            <span><strong>R</strong> Recovery</span>
+            <span><strong>A</strong> App Orders</span>
+            <span><strong>D</strong> Scheduler</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

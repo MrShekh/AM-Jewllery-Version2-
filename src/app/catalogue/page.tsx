@@ -47,6 +47,7 @@ export default function CatalogueManagerPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "DRAFT" | "PUBLISHED" | "ARCHIVED"
@@ -92,6 +93,11 @@ export default function CatalogueManagerPage() {
     }>;
   } | null>(null);
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const loadCatalogue = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -101,7 +107,7 @@ export default function CatalogueManagerPage() {
         pageSize: "24",
         status: statusFilter,
       });
-      if (search.trim()) qs.set("search", search.trim());
+      if (debouncedSearch.trim()) qs.set("search", debouncedSearch.trim());
       if (categoryFilter !== "ALL") qs.set("categoryId", categoryFilter);
 
       const [u, data] = await Promise.all([
@@ -131,7 +137,7 @@ export default function CatalogueManagerPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, categoryFilter, statusFilter, categoryId]);
+  }, [page, debouncedSearch, categoryFilter, statusFilter, categoryId]);
 
   useEffect(() => {
     void loadCatalogue();
@@ -555,6 +561,7 @@ export default function CatalogueManagerPage() {
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
               <input
                 type="text"
+                data-page-search="true"
                 value={search}
                 onChange={(e) => {
                   setPage(1);

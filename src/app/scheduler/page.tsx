@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppShell, AppShellUser } from "@/components/AppShell";
 import { fetchActorCached, getCachedActor } from "@/lib/client-cache";
+import { smartFilterAndRank } from "@/lib/smart-search";
 import {
   AlertTriangle,
   Calendar,
@@ -235,14 +236,8 @@ export default function SchedulerPage() {
 
   const filteredOrders = useMemo(() => {
     if (!data) return [];
-    const q = search.trim().toLowerCase();
-    return data.orders.filter((o) => {
+    const preFiltered = data.orders.filter((o) => {
       if (!showNoDueDate && o.bucket === "NO_DUE_DATE") return false;
-      if (q) {
-        const hay =
-          `${o.bagNumber} ${o.orderName} ${o.customerName} ${o.customerCode}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       if (priorityFilter !== "ALL" && o.priority !== priorityFilter) {
         return false;
       }
@@ -297,6 +292,14 @@ export default function SchedulerPage() {
 
       return true;
     });
+    const q = search.trim();
+    if (!q) return preFiltered;
+    return smartFilterAndRank(preFiltered, q, (o) => [
+      { text: o.bagNumber, weight: 1.5 },
+      { text: o.customerName, weight: 1.3 },
+      { text: o.customerCode, weight: 1.1 },
+      { text: o.orderName, weight: 1.2 },
+    ]);
   }, [
     data,
     search,
@@ -695,6 +698,7 @@ export default function SchedulerPage() {
               <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5" />
               <input
                 type="text"
+                data-page-search="true"
                 placeholder="Search Bag #, Customer, Item..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
