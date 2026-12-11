@@ -229,7 +229,7 @@ export async function canActorAccessAttachment(
   }
 
   if (actor.role === "CAD_DESIGNER") {
-    // Designers may ONLY access media explicitly shared on a CAD assignment currently assigned to them
+    // 1. Media explicitly shared on a CAD bag assignment assigned to this designer
     const assignments = await prisma.orderCadAssignment.findMany({
       where: {
         organizationId: actor.organizationId,
@@ -248,6 +248,46 @@ export async function canActorAccessAttachment(
         // ignore
       }
     }
+
+    // 2. Media belonging to any APPROVED customer order request in the shared CAD pool
+    if (att.requestId) {
+      const approvedReq = await prisma.customerOrderRequest.findFirst({
+        where: {
+          id: att.requestId,
+          organizationId: actor.organizationId,
+          status: "APPROVED",
+        },
+        select: { id: true },
+      });
+      if (approvedReq) {
+        return { allowed: true, attachment: att };
+      }
+    }
+
+    const approvedItems = await prisma.customerOrderRequestItem.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        request: { status: "APPROVED" },
+      },
+      select: {
+        voiceAttachmentId: true,
+        referenceMediaIdsJson: true,
+      },
+    });
+    for (const item of approvedItems) {
+      if (item.voiceAttachmentId === att.id) {
+        return { allowed: true, attachment: att };
+      }
+      try {
+        const ids = JSON.parse(item.referenceMediaIdsJson || "[]") as string[];
+        if (Array.isArray(ids) && ids.includes(att.id)) {
+          return { allowed: true, attachment: att };
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     return { allowed: false };
   }
 
