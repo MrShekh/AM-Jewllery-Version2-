@@ -330,6 +330,7 @@ function ProductionRegisterContent() {
   const [klWeight, setKlWeight] = useState<string>("");
   const [klPieces, setKlPieces] = useState<string>("");
   const [meenaWeight, setMeenaWeight] = useState<string>("");
+  const [removedStoneWeight, setRemovedStoneWeight] = useState<string>("");
   const [markExtraAsMeena, setMarkExtraAsMeena] = useState<boolean>(true);
   const [closeProcess, setCloseProcess] = useState<boolean>(true);
   const [showPartialReturn, setShowPartialReturn] = useState<boolean>(false);
@@ -585,6 +586,7 @@ function ProductionRegisterContent() {
       setKlWeight("");
       setKlPieces("");
       setMeenaWeight("");
+      setRemovedStoneWeight("");
       setMarkExtraAsMeena(true);
       setCustodyRetainedWeight("");
       setCloseProcess(true);
@@ -822,7 +824,7 @@ function ProductionRegisterContent() {
     try {
       const stoneComponents: Array<{
         componentType: "AD" | "KL" | "MEENA";
-        direction: "ADDED";
+        direction: "ADDED" | "REMOVED_LOST";
         pieces: number;
         weightGrams: string;
       }> = [];
@@ -841,6 +843,14 @@ function ProductionRegisterContent() {
             direction: "ADDED",
             pieces: Number(klPieces || 0),
             weightGrams: String(klWeight || "0"),
+          });
+        }
+        if (Number(removedStoneWeight) > 0) {
+          stoneComponents.push({
+            componentType: "AD",
+            direction: "REMOVED_LOST",
+            pieces: 0,
+            weightGrams: String(removedStoneWeight),
           });
         }
       }
@@ -882,6 +892,7 @@ function ProductionRegisterContent() {
         setKlWeight("");
         setKlPieces("");
         setMeenaWeight("");
+        setRemovedStoneWeight("");
         setMarkExtraAsMeena(true);
         await loadRegister();
       }
@@ -1003,11 +1014,11 @@ function ProductionRegisterContent() {
     try {
       const stoneComponents: Array<{
         componentType: "AD" | "KL" | "MEENA";
-        direction: "ADDED";
+        direction: "ADDED" | "REMOVED_LOST";
         pieces: number;
         weightGrams: string;
       }> = [];
-      // Stones (AD/KL) are added during SETTING; Meena (color) can be added on any process.
+      // Stones (AD/KL) are added/removed during SETTING; Meena (color) can be added on any process.
       if (activeProcessObj.processType === "SETTING") {
         if (Number(adWeight) > 0 || Number(adPieces) > 0) {
           stoneComponents.push({
@@ -1023,6 +1034,14 @@ function ProductionRegisterContent() {
             direction: "ADDED",
             pieces: Number(klPieces || 0),
             weightGrams: String(klWeight || "0"),
+          });
+        }
+        if (Number(removedStoneWeight) > 0) {
+          stoneComponents.push({
+            componentType: "AD",
+            direction: "REMOVED_LOST",
+            pieces: 0,
+            weightGrams: String(removedStoneWeight),
           });
         }
       }
@@ -1088,6 +1107,13 @@ function ProductionRegisterContent() {
         }
       } else {
         setWeightGainPrompt(null);
+        setAdWeight("");
+        setAdPieces("");
+        setKlWeight("");
+        setKlPieces("");
+        setMeenaWeight("");
+        setRemovedStoneWeight("");
+        setMarkExtraAsMeena(true);
         setActionSuccess(
           `Posted ${
             PROCESS_DISPLAY_LABELS[activeProcessObj.processType]
@@ -2232,7 +2258,11 @@ function ProductionRegisterContent() {
 
   const liveStoneOut = Math.max(
     0,
-    baseNonGold + Number(adWeight || 0) + Number(klWeight || 0) + effectiveMeenaAdded
+    baseNonGold +
+      Number(adWeight || 0) +
+      Number(klWeight || 0) +
+      effectiveMeenaAdded -
+      Number(removedStoneWeight || 0)
   );
   const liveMetalIn = Math.max(
     0,
@@ -4037,11 +4067,14 @@ function ProductionRegisterContent() {
                             </span>
                             <span className="text-xs font-mono font-bold text-slate-900">
                               Total IN including stones:{" "}
-                              {(
+                              {Math.max(
+                                0,
                                 Number(grossInWeight || 0) +
-                                Number(adWeight || 0) +
-                                Number(klWeight || 0) +
-                                Number(activeProcessObj.addedStoneWeight || 0)
+                                  Number(adWeight || 0) +
+                                  Number(klWeight || 0) +
+                                  Number(activeProcessObj.addedStoneWeight || 0) -
+                                  Number(removedStoneWeight || 0) -
+                                  Number(activeProcessObj.removedStoneWeight || 0)
                               ).toFixed(3)}{" "}
                               g
                             </span>
@@ -4112,6 +4145,32 @@ function ProductionRegisterContent() {
                               />
                             </div>
                           </div>
+                          {(Number(activeProcessObj.carriedStoneInWeight || 0) > 0 ||
+                            Number(activeProcessObj.carriedStoneOutWeight || 0) > 0 ||
+                            isRepairing ||
+                            Number(removedStoneWeight || 0) > 0) && (
+                            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="text-[11px] text-rose-900">
+                                <strong>Removed Old Stone (g):</strong>{" "}
+                                <span className="text-slate-600">
+                                  Enter old AD/KL weight taken off during correction/repair (e.g.{" "}
+                                  {Number(activeProcessObj.carriedStoneInWeight || 0) > 0
+                                    ? Number(activeProcessObj.carriedStoneInWeight).toFixed(3)
+                                    : "0.703"}
+                                  )
+                                </span>
+                              </div>
+                              <input
+                                type="number"
+                                step="0.001"
+                                min="0"
+                                value={removedStoneWeight}
+                                onChange={(e) => setRemovedStoneWeight(e.target.value)}
+                                placeholder="0.000"
+                                className="w-28 px-2 py-1 text-xs bg-white border border-rose-300 rounded-xs font-mono tabular-nums"
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
 

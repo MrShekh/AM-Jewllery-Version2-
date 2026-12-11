@@ -145,20 +145,23 @@ export async function POST(
 
         const w = new Decimal(weightNum.toFixed(6));
 
-        // If a downstream open stage currently holds unreturned metal/gross >= w, transfer custody from it
-        const holderProc = await tx.orderProcess.findFirst({
+        // If a downstream open stage currently holds unreturned metal + stones >= w, transfer custody from it
+        const candidateHolders = await tx.orderProcess.findMany({
           where: {
             orderId,
             id: { not: targetProc.id },
             status: { not: "CLOSED" },
-            OR: [
-              { custodyMetalWeight: { gte: w } },
-              { latestGrossInWeight: { gte: w } },
-            ],
             returnedMetalWeight: 0,
           },
           orderBy: { sequenceOrder: "desc" },
         });
+        const holderProc =
+          candidateHolders.find(
+            (p) =>
+              Number(p.custodyMetalWeight) + Number(p.carriedStoneInWeight) >=
+                weightNum - 0.001 ||
+              Number(p.latestGrossInWeight) >= weightNum - 0.001
+          ) ?? null;
 
         let metalTransferNum = weightNum;
         let stoneTransferNum = 0;
