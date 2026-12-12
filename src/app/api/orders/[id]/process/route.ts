@@ -923,6 +923,31 @@ export async function POST(
       });
     }
 
+    if (action === "MELT_TO_ADMIN_STOCK") {
+      const res = await erpService.meltOrderToAdminStock(actor, {
+        orderId,
+        targetPurityId: String(body.targetPurityId || ""),
+        returnedPhysicalWeight:
+          body.returnedPhysicalWeight !== undefined &&
+          body.returnedPhysicalWeight !== ""
+            ? String(body.returnedPhysicalWeight)
+            : undefined,
+        reason: body.reason ? String(body.reason) : undefined,
+        businessDate: body.businessDate,
+        idempotencyKey,
+      });
+      return NextResponse.json({
+        ok: true,
+        status: res.order.status,
+        targetPurityLabel: res.targetPurityLabel,
+        returnedPhysicalWeight: res.returnedPhysicalWeight.toFixed(3),
+        returnedFineWeight: res.returnedFineWeight.toFixed(3),
+        meltLossPhysicalWeight: res.meltLossPhysicalWeight.toFixed(3),
+        meltLossFineWeight: res.meltLossFineWeight.toFixed(3),
+        transactionNumber: res.journalTransactionNumber,
+      });
+    }
+
     return NextResponse.json(
       { ok: false, error: `Unsupported order action: ${action}` },
       { status: 400 }

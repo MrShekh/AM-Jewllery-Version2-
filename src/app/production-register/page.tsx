@@ -212,11 +212,23 @@ function ProductionRegisterContent() {
     () => getCachedJson<{ karigars: KarigarOption[] }>("/api/karigars")?.karigars || []
   );
   const [purities, setPurities] = useState<
-    Array<{ id: string; displayLabel: string; touchPercent: string }>
+    Array<{
+      id: string;
+      code?: string;
+      displayLabel: string;
+      touchPercent: string;
+      isFineCategory?: boolean;
+    }>
   >(
     () =>
       getCachedJson<{
-        purities: Array<{ id: string; displayLabel: string; touchPercent: string }>;
+        purities: Array<{
+          id: string;
+          code?: string;
+          displayLabel: string;
+          touchPercent: string;
+          isFineCategory?: boolean;
+        }>;
       }>("/api/purities")?.purities || []
   );
   const [mobileProcessTab, setMobileProcessTab] = useState<ProcessType>("FILING");
@@ -351,6 +363,13 @@ function ProductionRegisterContent() {
   );
   const [entryNotes, setEntryNotes] = useState<string>("");
   const [cancelReason, setCancelReason] = useState<string>("");
+  const [showMeltModal, setShowMeltModal] = useState<boolean>(false);
+  const [meltTargetMode, setMeltTargetMode] = useState<
+    "SAME_KARAT" | "FINE_DIRECT" | "OTHER_KARAT"
+  >("SAME_KARAT");
+  const [meltTargetPurityId, setMeltTargetPurityId] = useState<string>("");
+  const [meltReturnedWeight, setMeltReturnedWeight] = useState<string>("");
+  const [meltReason, setMeltReason] = useState<string>("");
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -608,6 +627,7 @@ function ProductionRegisterContent() {
 
   function selectOrder(orderId: string | null) {
     setSelectedOrderId(orderId);
+    setShowMeltModal(false);
     setActionError(null);
     setActionSuccess(null);
     if (orderId) {
@@ -1307,8 +1327,91 @@ function ProductionRegisterContent() {
       if (!res.ok || !data.ok) {
         setActionError(data.error || "Could not cancel order");
       } else {
-        setCancelReason("");
+      setCancelReason("");
+        setShowMeltModal(false);
         setActionSuccess(`Order status updated to ${data.status}`);
+        await loadRegister();
+      }
+    } finally {
+      setSubmittingAction(false);
+    }
+  }
+
+  function computeRemainingGoldForMelt(row: RegisterOrderRow): number {
+    if (row.order.status === "COMPLETED") {
+      return Math.max(0, Number(row.order.finishedNetMetalWeight || 0));
+    }
+    const custodySum = row.processes.reduce(
+      (sum, p) => sum + Number(p.custodyMetalWeight || 0),
+      0
+    );
+    if (custodySum > 0.0001) return custodySum;
+    const lastClosedVisit = [...(row.visits ?? [])]
+      .filter((v) => v.status === "CLOSED")
+      .pop();
+    const lastClosedProc =
+      (lastClosedVisit
+        ? row.processes.find(
+            (p) =>
+              p.id === lastClosedVisit.orderProcessId &&
+              p.status === "CLOSED" &&
+              Boolean(p.assignedKarigarId)
+          )
+        : undefined) ??
+      [...row.processes]
+        .filter((p) => p.status === "CLOSED" && Boolean(p.assignedKarigarId))
+        .sort((a, b) => b.sequenceOrder - a.sequenceOrder)[0];
+    if (!lastClosedProc) return 0;
+    return Math.max(
+      0,
+      Number(lastClosedProc.latestGrossOutWeight || 0) -
+        Number(lastClosedProc.carriedStoneOutWeight || 0)
+    );
+  }
+
+  function openMeltModal(row: RegisterOrderRow) {
+    const remGold = computeRemainingGoldForMelt(row);
+    setMeltTargetMode("SAME_KARAT");
+    setMeltTargetPurityId(row.order.purityId);
+    setMeltReturnedWeight(remGold.toFixed(3));
+    setMeltReason("Order cancelled & melted back to Admin Stock");
+    setActionError(null);
+    setShowMeltModal(true);
+  }
+
+  async function handleConfirmMeltOrder() {
+    if (!selectedOrderRow || !meltTargetPurityId) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(
+        `/api/orders/${selectedOrderRow.order.id}/process`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "MELT_TO_ADMIN_STOCK",
+            targetPurityId: meltTargetPurityId,
+            returnedPhysicalWeight: meltReturnedWeight,
+            reason: meltReason.trim() || "Order cancelled & melted back to Admin Stock",
+            businessDate,
+            idempotencyKey: `ui_melt_${selectedOrderRow.order.id}_${Date.now()}`,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setActionError(data.error || "Could not melt order to Admin Stock");
+      } else {
+        setShowMeltModal(false);
+        const lossNote =
+          Number(data.meltLossFineWeight || 0) > 0
+            ? ` (Melting loss: ${data.meltLossPhysicalWeight}g / ${data.meltLossFineWeight}g fine)`
+            : "";
+        setActionSuccess(
+          `Melted Bag #${selectedOrderRow.order.bagNumber} → returned ${data.returnedPhysicalWeight}g (${data.returnedFineWeight}g fine) to ${data.targetPurityLabel}${lossNote}. Karigar losses kept intact.`
+        );
         await loadRegister();
       }
     } finally {
@@ -3042,6 +3145,21 @@ function ProductionRegisterContent() {
                 >
                   Print Job Card ({getEffectivePrintCount(selectedOrderRow)}×)
                 </button>
+                {actor.role === "OWNER_ADMIN" &&
+                  selectedOrderRow.order.status !== "CANCELLED" &&
+                  selectedOrderRow.order.billingStatus !== "BILLED" &&
+                  selectedOrderRow.order.deliveryStatus !== "DELIVERED" &&
+                  computeRemainingGoldForMelt(selectedOrderRow) > 0.0001 && (
+                    <button
+                      type="button"
+                      disabled={submittingAction}
+                      onClick={() => openMeltModal(selectedOrderRow)}
+                      className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-xs cursor-pointer"
+                      title="Melt cancelled/wrong item back to Direct Fine or Karat Admin Stock while keeping all Karigar losses intact"
+                    >
+                      Melt to Stock
+                    </button>
+                  )}
                 {actor.role === "OWNER_ADMIN" &&
                   selectedOrderRow.order.status !== "CANCELLED" && (
                     <button
@@ -5618,6 +5736,265 @@ function ProductionRegisterContent() {
             </div>
           </div>
         )}
+        {showMeltModal &&
+          selectedOrderRow &&
+          (() => {
+            const remGold = computeRemainingGoldForMelt(selectedOrderRow);
+            const orderTouch = Number(selectedOrderRow.order.touchSnapshot || 0);
+            const remFine = (remGold * orderTouch) / 100;
+            const finePurity =
+              purities.find(
+                (p) =>
+                  p.isFineCategory ||
+                  p.code === "FINE_100" ||
+                  Number(p.touchPercent) >= 99.5
+              ) || null;
+            const selectedTgtPurity =
+              purities.find((p) => p.id === meltTargetPurityId) ||
+              selectedOrderRow.purity;
+            const tgtTouch = Number(selectedTgtPurity?.touchPercent || 0);
+            const enteredWeightNum = Number(meltReturnedWeight || 0);
+            const returnedFine = (enteredWeightNum * tgtTouch) / 100;
+            const meltLossFine = remFine - returnedFine;
+            const meltLossPhys =
+              orderTouch > 0 ? Math.max(0, meltLossFine / (orderTouch / 100)) : 0;
+            const exceedsFine = meltLossFine < -0.002;
+
+            return (
+              <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4 no-print">
+                <div className="w-full max-w-lg rounded bg-white shadow-xl border border-slate-200 p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Melt Bag #{selectedOrderRow.order.bagNumber} &amp; Return to Admin Stock
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Returns remaining gold to Admin Stock while keeping all Karigar losses intact.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMeltModal(false)}
+                      className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 p-3 rounded-xs bg-slate-50 border border-slate-200 text-xs">
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-semibold">
+                        Gold Remaining in Bag
+                      </div>
+                      <div className="font-mono font-bold text-slate-900 text-sm">
+                        {remGold.toFixed(3)} g{" "}
+                        <span className="text-xs font-normal text-slate-600">
+                          ({selectedOrderRow.purity.displayLabel})
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-blue-800">
+                        Fine eq: {remFine.toFixed(3)} g
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-semibold">
+                        Karigar Losses Preserved
+                      </div>
+                      <div className="font-mono font-bold text-emerald-800 text-sm">
+                        {Number(
+                          selectedOrderRow.order.totalRawLossWeight || 0
+                        ).toFixed(3)}{" "}
+                        g
+                      </div>
+                      <div className="text-[11px] text-emerald-700">
+                        Stays on Karigar &amp; folder sheet
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Add Melted Gold Into
+                    </label>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMeltTargetMode("SAME_KARAT");
+                          setMeltTargetPurityId(selectedOrderRow.order.purityId);
+                          setMeltReturnedWeight(remGold.toFixed(3));
+                        }}
+                        className={`p-2 rounded-xs border text-left cursor-pointer ${
+                          meltTargetMode === "SAME_KARAT"
+                            ? "border-blue-700 bg-blue-50 text-blue-950 font-bold"
+                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div>Same Karat</div>
+                        <div className="text-[10px] font-normal text-slate-600">
+                          {selectedOrderRow.purity.displayLabel}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!finePurity}
+                        onClick={() => {
+                          if (!finePurity) return;
+                          setMeltTargetMode("FINE_DIRECT");
+                          setMeltTargetPurityId(finePurity.id);
+                          const ft = Number(finePurity.touchPercent || 100);
+                          setMeltReturnedWeight(
+                            (ft > 0 ? remFine / (ft / 100) : remFine).toFixed(3)
+                          );
+                        }}
+                        className={`p-2 rounded-xs border text-left cursor-pointer disabled:opacity-50 ${
+                          meltTargetMode === "FINE_DIRECT"
+                            ? "border-blue-700 bg-blue-50 text-blue-950 font-bold"
+                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div>Fine Gold (Direct)</div>
+                        <div className="text-[10px] font-normal text-slate-600">
+                          {finePurity ? finePurity.displayLabel : "100% Fine"}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMeltTargetMode("OTHER_KARAT");
+                          const firstOther =
+                            purities.find(
+                              (p) =>
+                                p.id !== selectedOrderRow.order.purityId &&
+                                p.id !== finePurity?.id
+                            ) ||
+                            purities[0];
+                          if (firstOther) {
+                            setMeltTargetPurityId(firstOther.id);
+                            const t = Number(firstOther.touchPercent || 100);
+                            setMeltReturnedWeight(
+                              (t > 0 ? remFine / (t / 100) : remGold).toFixed(3)
+                            );
+                          }
+                        }}
+                        className={`p-2 rounded-xs border text-left cursor-pointer ${
+                          meltTargetMode === "OTHER_KARAT"
+                            ? "border-blue-700 bg-blue-50 text-blue-950 font-bold"
+                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div>Other Karat</div>
+                        <div className="text-[10px] font-normal text-slate-600">
+                          Choose purity
+                        </div>
+                      </button>
+                    </div>
+
+                    {meltTargetMode === "OTHER_KARAT" && (
+                      <select
+                        value={meltTargetPurityId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setMeltTargetPurityId(nextId);
+                          const p = purities.find((x) => x.id === nextId);
+                          if (p) {
+                            const t = Number(p.touchPercent || 100);
+                            setMeltReturnedWeight(
+                              (t > 0 ? remFine / (t / 100) : remGold).toFixed(3)
+                            );
+                          }
+                        }}
+                        className="w-full mt-1.5 px-2.5 py-1.5 text-xs border border-slate-300 rounded-xs bg-white"
+                      >
+                        {purities.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.displayLabel} ({p.touchPercent}%)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Actual Melted Weight Returned to{" "}
+                      {selectedTgtPurity?.displayLabel} (g)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={meltReturnedWeight}
+                      onChange={(e) => setMeltReturnedWeight(e.target.value)}
+                      className="w-full px-3 py-1.5 text-sm font-mono font-bold border border-slate-300 rounded-xs"
+                    />
+                    <div className="text-[11px] font-mono text-slate-600">
+                      Credited to stock:{" "}
+                      <strong>{Math.max(0, enteredWeightNum).toFixed(3)} g</strong>{" "}
+                      ({Math.max(0, returnedFine).toFixed(3)} g fine @{" "}
+                      {tgtTouch}%)
+                    </div>
+                    {meltLossFine > 0.0005 && (
+                      <div className="p-2 rounded-xs bg-amber-50 border border-amber-300 text-[11px] text-amber-900">
+                        <strong>Melting Loss:</strong>{" "}
+                        {meltLossPhys.toFixed(3)} g ({meltLossFine.toFixed(3)} g
+                        fine) recorded under <em>Refining / Melting Loss</em>{" "}
+                        (not charged to karigar).
+                      </div>
+                    )}
+                    {exceedsFine && (
+                      <div className="p-2 rounded-xs bg-red-50 border border-red-300 text-[11px] text-red-800 font-semibold">
+                        Returned weight ({returnedFine.toFixed(3)} g fine)
+                        exceeds remaining gold in bag ({remFine.toFixed(3)} g
+                        fine).
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Reason / Note
+                    </label>
+                    <input
+                      type="text"
+                      value={meltReason}
+                      onChange={(e) => setMeltReason(e.target.value)}
+                      placeholder="Order cancelled / remade & melted"
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-xs"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      disabled={submittingAction}
+                      onClick={() => setShowMeltModal(false)}
+                      className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-xs bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        submittingAction ||
+                        exceedsFine ||
+                        enteredWeightNum <= 0 ||
+                        !meltTargetPurityId
+                      }
+                      onClick={handleConfirmMeltOrder}
+                      className="px-4 py-1.5 text-xs font-semibold rounded-xs bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      {submittingAction
+                        ? "Melting..."
+                        : "Confirm Melt & Return to Stock"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
       </div>
     </AppShell>
   );

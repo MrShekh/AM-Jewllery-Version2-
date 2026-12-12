@@ -201,6 +201,15 @@ export interface CancelOrderInput {
   reason: string;
 }
 
+export interface MeltOrderToAdminStockInput {
+  orderId: string;
+  targetPurityId: string;
+  returnedPhysicalWeight?: DecimalInput;
+  reason?: string;
+  businessDate?: string | Date;
+  idempotencyKey: string;
+}
+
 export interface PurityStockRow {
   purityId: string;
   code: string;
@@ -4698,6 +4707,493 @@ export class ErpDomainService {
         order: updatedOrder,
         rolledBackPhysicalWeight: rolledBackPhysical,
         rolledBackFineWeight: rolledBackFine,
+      };
+    });
+  }
+
+  /**
+   * Melt an unbilled order (COMPLETED or IN_PROCESS) back into Admin Stock
+   * (either Direct Fine Gold or any active Karat Pool), preserving all Karigar
+   * losses in their original sheets and recording any small melting loss into
+   * REFINING_LOSS_*.
+   */
+  public async meltOrderToAdminStock(
+    actor: ActorContext,
+    input: MeltOrderToAdminStockInput
+  ): Promise<{
+    order: OrderEntity;
+    targetPurityLabel: string;
+    sourcePhysicalWeight: Decimal;
+    sourceFineWeight: Decimal;
+    returnedPhysicalWeight: Decimal;
+    returnedFineWeight: Decimal;
+    meltLossPhysicalWeight: Decimal;
+    meltLossFineWeight: Decimal;
+    journalTransactionNumber: string;
+  }> {
+    const validActor = this.assertRole(actor, ["OWNER_ADMIN"]);
+    if (!input.targetPurityId?.trim()) {
+      throw new ValidationError("Target stock purity is required");
+    }
+    if (!input.idempotencyKey?.trim()) {
+      throw new ValidationError("Idempotency key is required");
+    }
+    const reason =
+      input.reason?.trim() || "Order cancelled and melted back to Admin Stock";
+    const businessDate = parseBusinessDate(input.businessDate);
+
+    return this.repo.runInTransaction(async (tx) => {
+      const jtxKey = `melt_jnl_${input.idempotencyKey}`;
+      const existingJtx = await tx.getJournalTransactionByIdempotencyKey(jtxKey);
+      if (existingJtx) {
+        const [existingOrder, existingTgtPurity] = await Promise.all([
+          tx.getOrderById(validActor.organizationId, input.orderId),
+          tx.getPurityById(validActor.organizationId, input.targetPurityId),
+        ]);
+        if (!existingOrder) {
+          throw new NotFoundError(`Order ${input.orderId} not found`);
+        }
+        return {
+          order: existingOrder,
+          targetPurityLabel:
+            existingTgtPurity?.displayLabel ?? existingJtx.touchSnapshot.toFixed(2),
+          sourcePhysicalWeight: ZERO,
+          sourceFineWeight: ZERO,
+          returnedPhysicalWeight: existingJtx.physicalWeight,
+          returnedFineWeight: existingJtx.fineEquivalentWeight,
+          meltLossPhysicalWeight: ZERO,
+          meltLossFineWeight: ZERO,
+          journalTransactionNumber: existingJtx.transactionNumber,
+        };
+      }
+
+      const order = await tx.getOrderById(
+        validActor.organizationId,
+        input.orderId
+      );
+      if (!order) {
+        throw new NotFoundError(`Order ${input.orderId} not found`);
+      }
+      if (order.status === "CANCELLED") {
+        throw new ConflictError(
+          `Order Bag #${order.bagNumber} is already cancelled/melted`
+        );
+      }
+      if (
+        order.billingStatus === "BILLED" ||
+        order.deliveryStatus === "DELIVERED"
+      ) {
+        throw new ConflictError(
+          `Cannot melt Bag #${order.bagNumber}: order is already billed/delivered. Cancel/reverse the bill first.`
+        );
+      }
+
+      const [orderPurity, targetPurity] = await Promise.all([
+        tx.getPurityById(validActor.organizationId, order.purityId),
+        tx.getPurityById(validActor.organizationId, input.targetPurityId),
+      ]);
+      if (!orderPurity) {
+        throw new NotFoundError(`Order purity ${order.purityId} not found`);
+      }
+      if (!targetPurity || !targetPurity.isActive) {
+        throw new ValidationError(
+          "Selected target stock purity is invalid or inactive"
+        );
+      }
+
+      const now = new Date();
+      const acctCache = new Map<string, StockAccountEntity>();
+      const getLatestAccount = async (
+        code: string,
+        name: string,
+        type: StockAccountEntity["accountType"],
+        purityId: string | null,
+        karigarId: string | null
+      ) => {
+        const acct = await this.ensureSystemAccount(
+          tx,
+          validActor.organizationId,
+          code,
+          name,
+          type,
+          purityId,
+          karigarId
+        );
+        if (!acctCache.has(acct.id)) {
+          acctCache.set(acct.id, acct);
+        }
+        return acctCache.get(acct.id)!;
+      };
+
+      const sources: Array<{
+        accountId: string;
+        physical: Decimal;
+        fine: Decimal;
+        processId: string | null;
+        processType: ProcessType | null;
+        karigarId: string | null;
+      }> = [];
+
+      if (order.status === "COMPLETED") {
+        const fgWeight = roundInternal(order.finishedNetMetalWeight ?? ZERO);
+        const fgFine = order.finishedFineWeight
+          ? roundInternal(order.finishedFineWeight)
+          : calculateFineEquivalent(fgWeight, order.touchSnapshot);
+        if (fgWeight.gt(ZERO)) {
+          const fgAcct = await getLatestAccount(
+            `FINISHED_GOODS_${orderPurity.code}`,
+            `Finished Goods - ${orderPurity.displayLabel}`,
+            "FINISHED_GOODS",
+            orderPurity.id,
+            null
+          );
+          sources.push({
+            accountId: fgAcct.id,
+            physical: fgWeight,
+            fine: fgFine,
+            processId: null,
+            processType: null,
+            karigarId: null,
+          });
+        }
+      } else {
+        const processes = await tx.listOrderProcesses(
+          validActor.organizationId,
+          order.id
+        );
+        for (const proc of processes) {
+          if (proc.custodyMetalWeight.gt(ZERO) && proc.assignedKarigarId) {
+            const custWeight = roundInternal(proc.custodyMetalWeight);
+            const custFine = calculateFineEquivalent(
+              custWeight,
+              order.touchSnapshot
+            );
+            const karigarAcct = await getLatestAccount(
+              `KARIGAR_CUSTODY_${proc.assignedKarigarId}`,
+              `Karigar Custody - ${proc.assignedKarigarId}`,
+              "KARIGAR_CUSTODY",
+              null,
+              proc.assignedKarigarId
+            );
+            sources.push({
+              accountId: karigarAcct.id,
+              physical: custWeight,
+              fine: custFine,
+              processId: proc.id,
+              processType: proc.processType,
+              karigarId: proc.assignedKarigarId,
+            });
+            await tx.updateOrderProcess({
+              ...proc,
+              custodyMetalWeight: ZERO,
+              updatedAt: now,
+            });
+          }
+        }
+
+        // If all worked processes closed cleanly without calling completeOrder(),
+        // remaining gold sits in the last closed process's karigar custody.
+        if (sources.length === 0) {
+          const closedProcs = [...processes]
+            .filter((p) => p.status === "CLOSED" && p.assignedKarigarId)
+            .sort(
+              (a, b) =>
+                (b.closedAt?.getTime() ?? 0) - (a.closedAt?.getTime() ?? 0) ||
+                b.sequenceOrder - a.sequenceOrder
+            );
+          const lastClosed = closedProcs[0];
+          if (lastClosed && lastClosed.assignedKarigarId) {
+            const awaitingWeight = roundInternal(
+              lastClosed.latestGrossOutWeight.sub(
+                lastClosed.carriedStoneOutWeight
+              )
+            );
+            if (awaitingWeight.gt(ZERO)) {
+              const awaitingFine = calculateFineEquivalent(
+                awaitingWeight,
+                order.touchSnapshot
+              );
+              const karigarAcct = await getLatestAccount(
+                `KARIGAR_CUSTODY_${lastClosed.assignedKarigarId}`,
+                `Karigar Custody - ${lastClosed.assignedKarigarId}`,
+                "KARIGAR_CUSTODY",
+                null,
+                lastClosed.assignedKarigarId
+              );
+              sources.push({
+                accountId: karigarAcct.id,
+                physical: awaitingWeight,
+                fine: awaitingFine,
+                processId: lastClosed.id,
+                processType: lastClosed.processType,
+                karigarId: lastClosed.assignedKarigarId,
+              });
+            }
+          }
+        }
+      }
+
+      const totalSourcePhysical = sources.reduce(
+        (s, src) => roundInternal(s.add(src.physical)),
+        ZERO
+      );
+      const totalSourceFine = sources.reduce(
+        (s, src) => roundInternal(s.add(src.fine)),
+        ZERO
+      );
+      if (totalSourcePhysical.lte(ZERO) || totalSourceFine.lte(ZERO)) {
+        throw new ValidationError(
+          `No remaining gold in Bag #${order.bagNumber} to melt back to Admin Stock`
+        );
+      }
+
+      const targetTouchRatio = roundTouch(targetPurity.touchPercent).div(100);
+      const orderTouchRatio = roundTouch(order.touchSnapshot).div(100);
+
+      let returnedPhysical: Decimal;
+      if (
+        input.returnedPhysicalWeight !== undefined &&
+        String(input.returnedPhysicalWeight).trim() !== ""
+      ) {
+        returnedPhysical = roundInternal(input.returnedPhysicalWeight);
+      } else if (targetPurity.id === orderPurity.id) {
+        returnedPhysical = totalSourcePhysical;
+      } else {
+        returnedPhysical = roundInternal(totalSourceFine.div(targetTouchRatio));
+      }
+
+      if (returnedPhysical.lte(ZERO)) {
+        throw new ValidationError(
+          "Returned melted weight must be greater than zero"
+        );
+      }
+
+      let returnedFine = calculateFineEquivalent(
+        returnedPhysical,
+        targetPurity.touchPercent
+      );
+      let meltLossFine = roundInternal(totalSourceFine.sub(returnedFine));
+      if (meltLossFine.lt(new Decimal("-0.002"))) {
+        throw new ValidationError(
+          `Returned melted gold (${returnedFine.toFixed(
+            3
+          )}g fine) cannot exceed remaining gold in Bag #${
+            order.bagNumber
+          } (${totalSourceFine.toFixed(3)}g fine)`
+        );
+      }
+      if (meltLossFine.lt(ZERO)) {
+        returnedFine = totalSourceFine;
+        meltLossFine = ZERO;
+      }
+      const meltLossPhysical = meltLossFine.gt(ZERO)
+        ? roundInternal(meltLossFine.div(orderTouchRatio))
+        : ZERO;
+
+      const targetAdminAcct = await getLatestAccount(
+        `ADMIN_POOL_${targetPurity.code}`,
+        `Admin Stock Pool - ${targetPurity.displayLabel}`,
+        "ADMIN_KARAT_POOL",
+        targetPurity.id,
+        null
+      );
+
+      const jtxId = newId("jtx");
+      const meltSummaryReason = `Melted Bag #${order.bagNumber} (${totalSourcePhysical.toFixed(
+        3
+      )}g ${orderPurity.displayLabel}) -> ${returnedPhysical.toFixed(3)}g ${
+        targetPurity.displayLabel
+      }${
+        meltLossFine.gt(ZERO)
+          ? ` (melt loss ${meltLossFine.toFixed(3)}g fine)`
+          : ""
+      }: ${reason}`;
+
+      const jtx = await tx.createJournalTransaction({
+        id: jtxId,
+        organizationId: validActor.organizationId,
+        transactionNumber: `JNL-${now.getTime().toString().slice(-6)}-${jtxId
+          .slice(-4)
+          .toUpperCase()}`,
+        transactionType: "REFINING_BATCH",
+        businessDate,
+        purityId: targetPurity.id,
+        touchSnapshot: targetPurity.touchPercent,
+        physicalWeight: returnedPhysical,
+        fineEquivalentWeight: returnedFine,
+        sourceReference: `MELT-BAG-${order.bagNumber}`,
+        reason: meltSummaryReason,
+        orderId: order.id,
+        orderProcessId: null,
+        processVisitId: null,
+        karigarId: null,
+        idempotencyKey: jtxKey,
+        reversalOfTransactionId: null,
+        isReversed: false,
+        actorId: validActor.userId,
+        createdAt: now,
+      });
+
+      const applyAccountDelta = async (
+        accountId: string,
+        direction: "CREDIT_OUT" | "DEBIT_IN",
+        signedPhysDelta: Decimal,
+        touchSnapshot: Decimal,
+        signedFineDelta: Decimal,
+        lineOrderProcessId: string | null,
+        lineKarigarId: string | null,
+        description: string
+      ) => {
+        const acct = acctCache.get(accountId)!;
+        await tx.createJournalLine({
+          id: newId("jln"),
+          organizationId: validActor.organizationId,
+          journalTransactionId: jtx.id,
+          accountId,
+          direction,
+          signedPhysicalDelta: signedPhysDelta,
+          touchSnapshot,
+          signedFineDelta: signedFineDelta,
+          orderId: order.id,
+          orderProcessId: lineOrderProcessId,
+          karigarId: lineKarigarId,
+          description,
+          createdAt: now,
+        });
+        const updatedAcct = await tx.updateStockAccountBalances(
+          accountId,
+          roundInternal(acct.cachedPhysicalBalance.add(signedPhysDelta)),
+          roundInternal(acct.cachedFineBalance.add(signedFineDelta))
+        );
+        acctCache.set(accountId, updatedAcct);
+      };
+
+      for (const src of sources) {
+        const srcAcct = acctCache.get(src.accountId)!;
+        await applyAccountDelta(
+          src.accountId,
+          "CREDIT_OUT",
+          src.physical.negated(),
+          order.touchSnapshot,
+          src.fine.negated(),
+          src.processId,
+          src.karigarId,
+          `Melt Bag #${order.bagNumber} OUT from ${srcAcct.accountCode} (${src.physical.toFixed(
+            3
+          )}g)`
+        );
+      }
+
+      await applyAccountDelta(
+        targetAdminAcct.id,
+        "DEBIT_IN",
+        returnedPhysical,
+        targetPurity.touchPercent,
+        returnedFine,
+        null,
+        null,
+        `Melted Bag #${order.bagNumber} IN to ${targetAdminAcct.accountCode} (${returnedPhysical.toFixed(
+          3
+        )}g @ ${targetPurity.touchPercent.toFixed(2)}%)`
+      );
+
+      if (meltLossFine.gt(ZERO)) {
+        const refLossAcct = await getLatestAccount(
+          `REFINING_LOSS_${orderPurity.code}`,
+          `Refining / Conversion Loss - ${orderPurity.displayLabel}`,
+          "PROCESS_LOSS",
+          orderPurity.id,
+          null
+        );
+        await applyAccountDelta(
+          refLossAcct.id,
+          "DEBIT_IN",
+          meltLossPhysical,
+          order.touchSnapshot,
+          meltLossFine,
+          null,
+          null,
+          `Melting loss on Bag #${order.bagNumber} (${meltLossFine.toFixed(
+            3
+          )}g fine)`
+        );
+      }
+
+      await tx.createMetalMovement({
+        id: newId("mmov"),
+        organizationId: validActor.organizationId,
+        orderId: order.id,
+        orderProcessId: sources[0]?.processId ?? null,
+        processVisitId: null,
+        movementType: "RETURN_TO_ADMIN_STOCK",
+        fromProcessType: sources[0]?.processType ?? null,
+        toProcessType: null,
+        karigarId: sources[0]?.karigarId ?? null,
+        businessDate,
+        grossWeight: returnedPhysical,
+        nonGoldWeight: ZERO,
+        netMetalWeight: returnedPhysical,
+        touchSnapshot: targetPurity.touchPercent,
+        fineEquivalentWeight: returnedFine,
+        journalTransactionId: jtx.id,
+        idempotencyKey: `melt_mmov_${input.idempotencyKey}`,
+        notes: meltSummaryReason,
+        createdById: validActor.userId,
+        createdAt: now,
+      });
+
+      // Keep ALL Karigar process losses intact; promote any PENDING ones to ELIGIBLE
+      const lossRecords = await tx.listProcessLossRecords(
+        validActor.organizationId,
+        order.id
+      );
+      for (const lr of lossRecords) {
+        if (lr.eligibilityStatus === "PENDING_ORDER_COMPLETION") {
+          await tx.updateProcessLossRecord({
+            ...lr,
+            eligibilityStatus: "ELIGIBLE",
+            eligibleAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+
+      const updatedOrder = await tx.updateOrder({
+        ...order,
+        status: "CANCELLED",
+        cancelledAt: now,
+        cancellationReason: `[MELTED -> ${
+          targetPurity.displayLabel
+        }: ${returnedPhysical.toFixed(3)}g${
+          meltLossFine.gt(ZERO)
+            ? `, melt loss ${meltLossFine.toFixed(3)}g fine`
+            : ""
+        }] ${reason}`,
+        updatedAt: now,
+      });
+
+      await tx.createAuditEvent({
+        id: newId("aud"),
+        organizationId: validActor.organizationId,
+        actorId: validActor.userId,
+        entityType: "Order",
+        entityId: order.id,
+        action: "ORDER_MELTED_TO_ADMIN_STOCK",
+        summary: meltSummaryReason,
+        metadataJson: null,
+        createdAt: now,
+      });
+
+      return {
+        order: updatedOrder,
+        targetPurityLabel: targetPurity.displayLabel,
+        sourcePhysicalWeight: totalSourcePhysical,
+        sourceFineWeight: totalSourceFine,
+        returnedPhysicalWeight: returnedPhysical,
+        returnedFineWeight: returnedFine,
+        meltLossPhysicalWeight: meltLossPhysical,
+        meltLossFineWeight: meltLossFine,
+        journalTransactionNumber: jtx.transactionNumber,
       };
     });
   }
