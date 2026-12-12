@@ -8,6 +8,24 @@ import { recordBillAdminMakingCharge } from "@/lib/admin-making-charge";
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireServerActor(["OWNER_ADMIN", "OPERATOR"]);
+    const previewBillId = req.nextUrl.searchParams.get("previewBillId");
+    if (previewBillId) {
+      const bill = await prisma.customerBill.findFirst({
+        where: { id: previewBillId, organizationId: actor.organizationId },
+        select: { id: true, previewHtml: true },
+      });
+      if (!bill) {
+        return NextResponse.json(
+          { ok: false, error: "Bill not found" },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        billId: bill.id,
+        previewHtml: bill.previewHtml,
+      });
+    }
     const customerId = req.nextUrl.searchParams.get("customerId") || undefined;
     const [data, adminEvents] = await Promise.all([
       erpService.getBillingWorkspace(actor, { customerId }),

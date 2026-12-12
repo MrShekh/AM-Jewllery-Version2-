@@ -377,7 +377,7 @@ export const AppShell: React.FC<{
           customer: { name: string };
           purity: { displayLabel: string };
         }>;
-      }>("/api/orders?status=ALL&sheetId=ALL", { ttlMs: 60_000 }).catch(() => null),
+      }>("/api/orders?lite=1", { ttlMs: 60_000 }).catch(() => null),
       fetchCachedJson<{
         ok?: boolean;
         customers?: Array<{ id: string; name: string; customerCode: string; phone?: string | null }>;

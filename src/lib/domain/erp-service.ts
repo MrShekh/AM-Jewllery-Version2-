@@ -11528,13 +11528,135 @@ export class ErpDomainService {
         ? (JSON.parse(bill.templateSnapshotJson) as ParsedBillTemplate)
         : parseTemplateEntity(chosenTpl);
 
+      const prevLines = await tx.listCustomerBillLines(bill.id);
+      const prevOrderIds = new Set(
+        prevLines.map((l) => l.orderId).filter((id): id is string => Boolean(id))
+      );
+
       const now = new Date();
+      let additionalDeliveredFine = ZERO;
+      const nextOrderIds = new Set(
+        built.lines.map((l) => l.orderId).filter((id): id is string => Boolean(id))
+      );
+
+      for (const oid of nextOrderIds) {
+        const ord = await tx.getOrderById(validActor.organizationId, oid);
+        if (!ord) continue;
+
+        if (ord.deliveryStatus !== "DELIVERED") {
+          const oNet = roundInternal(ord.finishedNetMetalWeight ?? ZERO);
+          const oFine = ord.finishedFineWeight
+            ? roundInternal(ord.finishedFineWeight)
+            : calculateFineEquivalent(oNet, ord.touchSnapshot);
+
+          if (oNet.gt(ZERO)) {
+            const purity = await tx.getPurityById(
+              validActor.organizationId,
+              ord.purityId
+            );
+            if (!purity) {
+              throw new NotFoundError(`Purity ${ord.purityId} not found`);
+            }
+            const fgAcct = await this.ensureSystemAccount(
+              tx,
+              validActor.organizationId,
+              `FINISHED_GOODS_${purity.code}`,
+              `Finished Goods - ${purity.displayLabel}`,
+              "FINISHED_GOODS",
+              purity.id,
+              null
+            );
+            if (fgAcct.cachedPhysicalBalance.lt(oNet)) {
+              throw new ConflictError(
+                `Insufficient Finished Goods stock in ${purity.displayLabel}: available ${fgAcct.cachedPhysicalBalance.toFixed(
+                  3
+                )}g, required ${oNet.toFixed(3)}g`
+              );
+            }
+            const deliveredAcct = await this.ensureSystemAccount(
+              tx,
+              validActor.organizationId,
+              `CUSTOMER_DELIVERED_${purity.code}`,
+              `Delivered to Customers - ${purity.displayLabel}`,
+              "CUSTOMER_DELIVERED",
+              purity.id,
+              null
+            );
+            const jtx = await this.postBalancedJournalEntry(tx, {
+              organizationId: validActor.organizationId,
+              actorId: validActor.userId,
+              transactionType: "BILL_POST_AND_DELIVER",
+              businessDate: billDate,
+              purity,
+              physicalWeight: oNet,
+              fineEquivalentWeight: oFine,
+              sourceAccount: fgAcct,
+              destinationAccount: deliveredAcct,
+              sourceReference: bill.billNumber,
+              reason: `Edited Bill ${bill.billNumber} delivery to ${customer.name} (#${ord.bagNumber})`,
+              idempotencyKey: `edit_bill_del_${bill.id}_${ord.id}_${now.getTime()}`,
+            });
+            await tx.createMetalMovement({
+              id: newId("mmov"),
+              organizationId: validActor.organizationId,
+              orderId: ord.id,
+              orderProcessId: null,
+              processVisitId: null,
+              movementType: "CUSTOMER_DELIVERY",
+              fromProcessType: null,
+              toProcessType: null,
+              karigarId: null,
+              businessDate: billDate,
+              grossWeight: roundInternal(ord.finishedGrossWeight ?? oNet),
+              nonGoldWeight: roundInternal(ord.finishedStoneWeight ?? ZERO),
+              netMetalWeight: oNet,
+              touchSnapshot: ord.touchSnapshot,
+              fineEquivalentWeight: oFine,
+              journalTransactionId: jtx.id,
+              idempotencyKey: `edit_bill_mmov_${bill.id}_${ord.id}_${now.getTime()}`,
+              notes: `Delivered on edited Bill ${bill.billNumber}`,
+              createdById: validActor.userId,
+              createdAt: now,
+            });
+            additionalDeliveredFine = roundInternal(
+              additionalDeliveredFine.add(oFine)
+            );
+          }
+        }
+
+        await tx.updateOrder({
+          ...ord,
+          deliveryStatus: "DELIVERED",
+          deliveredAt: ord.deliveredAt ?? now,
+          deliveredById: ord.deliveredById ?? validActor.userId,
+          billingStatus: "BILLED",
+          activeBillId: bill.id,
+          updatedAt: now,
+        });
+      }
+
+      for (const prevOid of prevOrderIds) {
+        if (nextOrderIds.has(prevOid)) continue;
+        const prevOrd = await tx.getOrderById(validActor.organizationId, prevOid);
+        if (prevOrd && prevOrd.activeBillId === bill.id) {
+          await tx.updateOrder({
+            ...prevOrd,
+            billingStatus: "UNBILLED",
+            activeBillId: null,
+            updatedAt: now,
+          });
+        }
+      }
+
       const updatedBill: CustomerBillEntity = {
         ...bill,
         billDate,
         notes: input.notes !== undefined ? input.notes.trim() || null : bill.notes,
         totalFineGold: built.totalFineGold,
         totalCashRupees: built.totalCashRupees,
+        deliveredFineMetal: roundInternal(
+          bill.deliveredFineMetal.add(additionalDeliveredFine)
+        ),
         commercialMakingFine: built.commercialMakingFine,
         settlementStatus,
         closingFineDueSnapshot: roundInternal(

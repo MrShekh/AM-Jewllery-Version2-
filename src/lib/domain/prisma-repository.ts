@@ -1750,13 +1750,55 @@ export class PrismaErpRepository implements ErpRepository {
         });
       },
 
-      // Customer Bills & Lines
+      // Customer Bills & Lines (omit multi-MB previewHtml/templateSnapshotJson/customerSnapshotJson blobs on list queries)
       listCustomerBills: async (organizationId, customerId) => {
         const rows = await ptx.customerBill.findMany({
           where: { organizationId, ...(customerId ? { customerId } : {}) },
           orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            organizationId: true,
+            customerId: true,
+            billNumber: true,
+            billDate: true,
+            billType: true,
+            status: true,
+            deliveryStatus: true,
+            settlementStatus: true,
+            totalFineGold: true,
+            totalCashRupees: true,
+            deliveredFineMetal: true,
+            commercialMakingFine: true,
+            historicalFineBalance: true,
+            historicalInrBalance: true,
+            previousAdvanceFineSnapshot: true,
+            appliedAdvanceFineSnapshot: true,
+            newReceiptFineSnapshot: true,
+            closingFineDueSnapshot: true,
+            remainingAdvanceFineSnapshot: true,
+            templateId: true,
+            notes: true,
+            idempotencyKey: true,
+            journalTransactionId: true,
+            postedAt: true,
+            postedById: true,
+            cancelledAt: true,
+            cancelledById: true,
+            cancellationReason: true,
+            creditNoteNumber: true,
+            createdById: true,
+            createdAt: true,
+            updatedAt: true,
+          },
         });
-        return rows.map(mapCustomerBill);
+        return rows.map((row) =>
+          mapCustomerBill({
+            ...row,
+            templateSnapshotJson: null,
+            customerSnapshotJson: null,
+            previewHtml: null,
+          })
+        );
       },
       getCustomerBillById: async (organizationId, id) => {
         const row = await ptx.customerBill.findFirst({

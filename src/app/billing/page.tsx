@@ -283,6 +283,7 @@ function BillingWorkspaceInner() {
 
   // Modal Preview for Posted Bills
   const [inspectBill, setInspectBill] = useState<BillRow | null>(null);
+  const [loadingInspectPreview, setLoadingInspectPreview] = useState(false);
 
   // Collections State (Customers Give Fine Gold Only — Section 2)
   const [fineReceiptConvention, setFineReceiptConvention] = useState<{
@@ -1171,8 +1172,45 @@ function BillingWorkspaceInner() {
     }
   };
 
+  const ensureBillPreviewHtml = async (b: BillRow): Promise<BillRow> => {
+    if (b.previewHtml) return b;
+    try {
+      const res = await fetch(
+        `/api/billing?previewBillId=${encodeURIComponent(b.id)}`,
+        { cache: "no-store" }
+      );
+      const data = await res.json();
+      if (res.ok && data?.ok && data.previewHtml) {
+        const html = String(data.previewHtml);
+        setBills((prev) =>
+          prev.map((row) =>
+            row.id === b.id ? { ...row, previewHtml: html } : row
+          )
+        );
+        return { ...b, previewHtml: html };
+      }
+    } catch {
+      // fall back to summary PDF if preview fetch fails
+    }
+    return b;
+  };
+
+  const openInspectBill = async (b: BillRow) => {
+    setInspectBill(b);
+    if (b.previewHtml) return;
+    setLoadingInspectPreview(true);
+    try {
+      const loaded = await ensureBillPreviewHtml(b);
+      setInspectBill((curr) => (curr?.id === loaded.id ? loaded : curr));
+    } finally {
+      setLoadingInspectPreview(false);
+    }
+  };
+
   const renderBillToCanvas = async (b: BillRow): Promise<HTMLCanvasElement | null> => {
-    if (!b.previewHtml || typeof document === "undefined") return null;
+    if (typeof document === "undefined") return null;
+    const readyBill = await ensureBillPreviewHtml(b);
+    if (!readyBill.previewHtml) return null;
     const iframe = document.createElement("iframe");
     iframe.style.position = "fixed";
     iframe.style.left = "-9999px";
@@ -1207,7 +1245,7 @@ function BillingWorkspaceInner() {
   </style>
 </head>
 <body>
-  <div id="invoice-root" style="display:inline-block;background:#ffffff;">${b.previewHtml}</div>
+  <div id="invoice-root" style="display:inline-block;background:#ffffff;">${readyBill.previewHtml}</div>
 </body>
 </html>`);
       iframeDoc.close();
@@ -3482,7 +3520,7 @@ function BillingWorkspaceInner() {
                     <td className="p-2 text-right space-x-1.5 whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => setInspectBill(b)}
+                        onClick={() => void openInspectBill(b)}
                         className="px-2 py-1 text-[11px] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xs cursor-pointer"
                       >
                         Preview / Print
@@ -4067,6 +4105,10 @@ function BillingWorkspaceInner() {
             </div>
             {inspectBill.previewHtml ? (
               <div dangerouslySetInnerHTML={{ __html: inspectBill.previewHtml }} />
+            ) : loadingInspectPreview ? (
+              <div className="text-xs text-slate-500 py-6 text-center">
+                Loading bill preview...
+              </div>
             ) : (
               <div className="text-xs text-slate-500">No preview snapshot available.</div>
             )}

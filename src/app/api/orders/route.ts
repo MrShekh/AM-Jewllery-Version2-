@@ -129,6 +129,36 @@ export async function GET(req: NextRequest) {
         nextBagNumber: computeNextBagNumber(existing.map((o) => o.bagNumber)),
       });
     }
+    if (sp.get("lite") === "1") {
+      const liteOrders = await prisma.order.findMany({
+        where: {
+          organizationId: actor.organizationId,
+          status: { notIn: ["CANCELLED", "CANCELLATION_PENDING_RECONCILIATION"] },
+        },
+        select: {
+          id: true,
+          bagNumber: true,
+          orderName: true,
+          status: true,
+          customer: { select: { name: true } },
+          purity: { select: { displayLabel: true } },
+        },
+        orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
+      });
+      return NextResponse.json({
+        ok: true,
+        rows: liteOrders.map((o) => ({
+          order: {
+            id: o.id,
+            bagNumber: o.bagNumber,
+            orderName: o.orderName,
+            status: o.status,
+          },
+          customer: { name: o.customer.name },
+          purity: { displayLabel: o.purity.displayLabel },
+        })),
+      });
+    }
     const monthKey = sp.get("monthKey") || undefined;
     const search = sp.get("search") || undefined;
     const status = sp.get("status") || undefined;

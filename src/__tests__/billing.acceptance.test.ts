@@ -349,4 +349,95 @@ describe("Billing & Customer Settlement Acceptance Suite (A-G)", () => {
     const wsFinal = await service.getBillingWorkspace(admin, { customerId: customer.id });
     expect(Number(wsFinal.customerSummaries[0].fineAdvance).toFixed(3)).toBe("4.600");
   });
+
+  it("editPostedBill marks newly added completed orders as BILLED & DELIVERED and deducts Finished Goods stock", async () => {
+    const { service, admin } = createTestEnv();
+    const p92 = await service.configurePurity(admin, {
+      code: "P_92",
+      karatLabel: "22KT",
+      touchPercent: "92.0000",
+      displayLabel: "22KT (92%)",
+    });
+    await service.postOpeningBalance(admin, {
+      purityId: p92.id,
+      physicalWeight: "30.000",
+      reason: "Opening",
+      idempotencyKey: "edit_open_92",
+    });
+    const karigar = await service.createKarigar(admin, {
+      name: "Karigar Edit",
+      capabilities: ["FILING"],
+    });
+    const customer = await service.createCustomer(admin, { name: "Mehta Edit Test" });
+
+    // Create & complete 2 bags
+    const { order: bagA } = await service.createOrder(admin, {
+      bagNumber: "EDIT-A",
+      orderName: "Ring A",
+      customerId: customer.id,
+      purityId: p92.id,
+      selectedProcesses: ["FILING"],
+    });
+    await service.postProcessEntry(admin, {
+      orderId: bagA.id,
+      processType: "FILING",
+      karigarId: karigar.id,
+      grossInWeight: "10.000",
+      grossOutWeight: "10.000",
+      closeProcess: true,
+      idempotencyKey: "edit_a_fil",
+    });
+    await service.completeOrder(admin, { orderId: bagA.id, idempotencyKey: "edit_comp_a" });
+
+    const { order: bagB } = await service.createOrder(admin, {
+      bagNumber: "EDIT-B",
+      orderName: "Ring B",
+      customerId: customer.id,
+      purityId: p92.id,
+      selectedProcesses: ["FILING"],
+    });
+    await service.postProcessEntry(admin, {
+      orderId: bagB.id,
+      processType: "FILING",
+      karigarId: karigar.id,
+      grossInWeight: "5.000",
+      grossOutWeight: "5.000",
+      closeProcess: true,
+      idempotencyKey: "edit_b_fil",
+    });
+    await service.completeOrder(admin, { orderId: bagB.id, idempotencyKey: "edit_comp_b" });
+
+    // Post initial bill with Bag A only
+    const posted = await service.postBillAndDeliver(admin, {
+      customerId: customer.id,
+      lines: [{ orderId: bagA.id, makingPercentagePoints: "5" }],
+      idempotencyKey: "edit_post_a",
+    });
+
+    const fgBeforeEdit = Number(
+      (await service.getDailyReconciliation(admin)).totals.finishedGoodsFine
+    );
+    expect(fgBeforeEdit).toBeCloseTo(4.6, 3); // 5g @ 92% still in Finished Goods
+
+    // Edit posted bill to add Bag B
+    const edited = await service.editPostedBill(admin, {
+      billId: posted.bill.id,
+      lines: [
+        { orderId: bagA.id, makingPercentagePoints: "5" },
+        { orderId: bagB.id, makingPercentagePoints: "5" },
+      ],
+    });
+
+    expect(edited.bill.deliveredFineMetal.toFixed(3)).toBe("13.800");
+    const fgAfterEdit = Number(
+      (await service.getDailyReconciliation(admin)).totals.finishedGoodsFine
+    );
+    expect(fgAfterEdit).toBeCloseTo(0, 3);
+
+    const ws = await service.getBillingWorkspace(admin, { customerId: customer.id });
+    const rowB = ws.orders.find((o) => o.id === bagB.id);
+    expect(rowB?.billingStatus).toBe("BILLED");
+    expect(rowB?.deliveryStatus).toBe("DELIVERED");
+    expect(rowB?.eligibility).toBe("INELIGIBLE");
+  });
 });
