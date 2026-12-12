@@ -8,7 +8,7 @@ import {
   fetchActorCached,
   getCachedActor,
 } from "@/lib/client-cache";
-import { CheckCircle2, LogOut, MessageSquare, Play, Bell } from "lucide-react";
+import { CheckCircle2, LogOut, MessageSquare, Play, Bell, X, ExternalLink } from "lucide-react";
 
 type CadTab =
   | "APPROVED_POOL"
@@ -72,6 +72,18 @@ interface CadJob {
   }>;
 }
 
+function getItemPhotoUrls(it: ApprovedOrderCard["items"][number]): string[] {
+  const urls: string[] = [];
+  if (it.thumbnailUrl) {
+    urls.push(it.thumbnailUrl);
+  }
+  for (const mid of it.referenceMediaIds || []) {
+    const u = `/api/app-attachments/${mid}`;
+    if (!urls.includes(u)) urls.push(u);
+  }
+  return urls;
+}
+
 export default function CadDesignerDashboardPage() {
   const router = useRouter();
   const [actor, setActor] = useState<ReturnType<typeof getCachedActor>>(null);
@@ -85,6 +97,7 @@ export default function CadDesignerDashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [questionById, setQuestionById] = useState<Record<string, string>>({});
+  const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     const resolved = await fetchActorCached(false);
@@ -378,63 +391,101 @@ export default function CadDesignerDashboardPage() {
                       )}
 
                       <div className="space-y-2">
-                        {req.items.map((it) => (
-                          <div
-                            key={it.id}
-                            className="p-2.5 border border-slate-200 rounded-md bg-slate-50/70 flex gap-3 items-start"
-                          >
-                            {it.thumbnailUrl ? (
-                              <a
-                                href={it.thumbnailUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="w-16 h-16 rounded border border-slate-200 overflow-hidden shrink-0 bg-white"
-                              >
-                                <img
-                                  src={it.thumbnailUrl}
-                                  alt={it.name}
-                                  className="w-full h-full object-cover"
-                                />
-                              </a>
-                            ) : (
-                              <div className="w-16 h-16 rounded border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 shrink-0">
-                                No Photo
-                              </div>
-                            )}
-                            <div className="flex-1 min-w-0 space-y-1">
-                              <div className="font-bold text-slate-900">
-                                {it.name} <span className="font-mono text-slate-500">× {it.quantity}</span>
-                              </div>
-                              <div className="flex flex-wrap gap-1.5 text-[11px]">
-                                <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 rounded font-medium">
-                                  {it.purityLabel}
-                                </span>
-                                {it.targetWeight && (
-                                  <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">
-                                    {it.targetWeight}g
-                                  </span>
+                        {req.items.map((it) => {
+                          const photoUrls = getItemPhotoUrls(it);
+                          return (
+                            <div
+                              key={it.id}
+                              className="p-2.5 border border-slate-200 rounded-md bg-slate-50/70 space-y-2"
+                            >
+                              <div className="flex gap-3 items-start">
+                                {photoUrls.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewPhotoUrl(photoUrls[0])}
+                                    className="w-16 h-16 rounded border border-slate-200 overflow-hidden shrink-0 bg-white cursor-pointer relative group"
+                                    title="Click to view full size"
+                                  >
+                                    <img
+                                      src={photoUrls[0]}
+                                      alt={it.name}
+                                      className="w-full h-full object-cover"
+                                    />
+                                    {photoUrls.length > 1 && (
+                                      <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 bg-slate-900/80 text-white text-[9px] font-bold rounded">
+                                        {photoUrls.length}
+                                      </span>
+                                    )}
+                                  </button>
+                                ) : (
+                                  <div className="w-16 h-16 rounded border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 shrink-0">
+                                    No Photo
+                                  </div>
                                 )}
-                                {it.size && (
-                                  <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">
-                                    Size: {it.size}
-                                  </span>
-                                )}
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  <div className="font-bold text-slate-900">
+                                    {it.name} <span className="font-mono text-slate-500">× {it.quantity}</span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                                    <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 rounded font-medium">
+                                      {it.purityLabel}
+                                    </span>
+                                    {it.targetWeight && (
+                                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">
+                                        {it.targetWeight}g
+                                      </span>
+                                    )}
+                                    {it.size && (
+                                      <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono">
+                                        Size: {it.size}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {it.textInstructions && (
+                                    <div className="text-[11px] text-slate-700">
+                                      {it.textInstructions}
+                                    </div>
+                                  )}
+                                  {it.voiceAttachmentId && (
+                                    <audio
+                                      controls
+                                      src={`/api/app-attachments/${it.voiceAttachmentId}`}
+                                      className="h-7 max-w-full mt-1"
+                                    />
+                                  )}
+                                </div>
                               </div>
-                              {it.textInstructions && (
-                                <div className="text-[11px] text-slate-700">
-                                  {it.textInstructions}
+
+                              {photoUrls.length > 1 && (
+                                <div className="pt-1.5 border-t border-slate-200/80 space-y-1">
+                                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                    All Uploaded Reference Photos ({photoUrls.length}) — click to zoom
+                                  </div>
+                                  <div className="flex flex-wrap gap-2">
+                                    {photoUrls.map((pUrl, pIdx) => (
+                                      <button
+                                        key={`${it.id}_p_${pIdx}`}
+                                        type="button"
+                                        onClick={() => setPreviewPhotoUrl(pUrl)}
+                                        className="relative w-16 h-16 rounded border border-slate-300 bg-white overflow-hidden hover:ring-2 hover:ring-blue-500 cursor-pointer"
+                                        title={`Photo ${pIdx + 1} — click to enlarge`}
+                                      >
+                                        <img
+                                          src={pUrl}
+                                          alt={`${it.name} photo ${pIdx + 1}`}
+                                          className="w-full h-full object-cover"
+                                        />
+                                        <span className="absolute top-0.5 left-0.5 px-1 bg-slate-900/75 text-white text-[9px] font-bold rounded">
+                                          #{pIdx + 1}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
                                 </div>
                               )}
-                              {it.voiceAttachmentId && (
-                                <audio
-                                  controls
-                                  src={`/api/app-attachments/${it.voiceAttachmentId}`}
-                                  className="h-7 max-w-full mt-1"
-                                />
-                              )}
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
@@ -513,11 +564,18 @@ export default function CadDesignerDashboardPage() {
                 </div>
 
                 {job.photoUrl && (
-                  <img
-                    src={job.photoUrl}
-                    alt={job.orderName}
-                    className="w-full h-40 object-contain bg-slate-50 rounded border border-slate-200"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setPreviewPhotoUrl(job.photoUrl)}
+                    className="w-full block cursor-pointer"
+                    title="Click to enlarge photo"
+                  >
+                    <img
+                      src={job.photoUrl}
+                      alt={job.orderName}
+                      className="w-full h-40 object-contain bg-slate-50 rounded border border-slate-200 hover:border-blue-400"
+                    />
+                  </button>
                 )}
 
                 <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2 rounded border border-slate-200">
@@ -555,12 +613,19 @@ export default function CadDesignerDashboardPage() {
                           className="w-full h-8"
                         />
                       ) : (
-                        <img
+                        <button
                           key={m.id}
-                          src={`/api/app-attachments/${m.id}`}
-                          alt={m.originalName}
-                          className="h-24 rounded border border-slate-200 object-contain"
-                        />
+                          type="button"
+                          onClick={() => setPreviewPhotoUrl(`/api/app-attachments/${m.id}`)}
+                          className="inline-block rounded border border-slate-200 bg-white overflow-hidden hover:ring-2 hover:ring-blue-500 cursor-pointer"
+                          title="Click to enlarge photo"
+                        >
+                          <img
+                            src={`/api/app-attachments/${m.id}`}
+                            alt={m.originalName}
+                            className="h-24 object-contain"
+                          />
+                        </button>
                       )
                     )}
                   </div>
@@ -625,6 +690,45 @@ export default function CadDesignerDashboardPage() {
           </div>
         )}
       </main>
+
+      {previewPhotoUrl && (
+        <div
+          onClick={() => setPreviewPhotoUrl(null)}
+          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-lg max-w-3xl w-full p-3 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2 text-xs">
+              <span className="font-bold text-slate-900">Reference Design Photo</span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={previewPhotoUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open Full Image
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPhotoUrl(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <img
+              src={previewPhotoUrl}
+              alt="Design reference full preview"
+              className="w-full max-h-[75vh] object-contain rounded bg-slate-50"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
