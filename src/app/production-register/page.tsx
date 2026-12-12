@@ -152,6 +152,8 @@ interface RegisterOrderRow {
   }>;
   lossRecords: Array<{
     id: string;
+    orderProcessId?: string;
+    processVisitId?: string | null;
     processType: ProcessType;
     rawMetalLossWeight: string;
     fineEquivalentLossWeight: string;
@@ -238,6 +240,10 @@ function ProductionRegisterContent() {
     }>
   >([]);
   const [savingSheet, setSavingSheet] = useState<boolean>(false);
+  const getSheetLabel = (sheetId?: string | null) => {
+    if (!sheetId) return "Active Sheet";
+    return savedSheets.find((s) => s.id === sheetId)?.title ?? "Saved Folder";
+  };
   const [selectedPrintOrderIds, setSelectedPrintOrderIds] = useState<string[]>(
     []
   );
@@ -3132,6 +3138,23 @@ function ProductionRegisterContent() {
                   </div>
                   {selectedOrderRow.processes.map((proc, idx) => {
                     const isCurrent = proc.processType === activeProcessType;
+                    const procLosses = (selectedOrderRow.lossRecords ?? []).filter(
+                      (lr) =>
+                        lr.eligibilityStatus !== "VOIDED" &&
+                        (lr.orderProcessId
+                          ? lr.orderProcessId === proc.id
+                          : lr.processType === proc.processType)
+                    );
+                    const procVisits = (selectedOrderRow.visits ?? []).filter(
+                      (v) => v.orderProcessId === proc.id && v.status !== "REVERSED"
+                    );
+                    const stageSheetIds = Array.from(
+                      new Set(
+                        (procLosses.length > 0 ? procLosses : procVisits).map(
+                          (item) => item.registerSheetId ?? null
+                        )
+                      )
+                    );
                     return (
                       <div
                         key={proc.id}
@@ -3164,22 +3187,40 @@ function ProductionRegisterContent() {
                             : "border-slate-200 bg-slate-50 hover:bg-white"
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-900">
                             Stage {idx + 1}:{" "}
                             {PROCESS_DISPLAY_LABELS[proc.processType]}
                           </span>
-                          <span
-                            className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold border rounded-xs ${
-                              proc.status === "CLOSED"
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                                : proc.status === "PENDING"
-                                ? "bg-white text-slate-600 border-slate-300"
-                                : "bg-blue-50 text-blue-800 border-blue-300"
-                            }`}
-                          >
-                            {proc.status}
-                          </span>
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {stageSheetIds.map((sid) => {
+                              const label = getSheetLabel(sid);
+                              return (
+                                <span
+                                  key={sid ?? "ACTIVE"}
+                                  title={`Process loss tracked in ${label}`}
+                                  className={`px-1.5 py-0.5 text-[10px] font-sans font-semibold border rounded-xs ${
+                                    sid
+                                      ? "bg-amber-50 text-amber-800 border-amber-300"
+                                      : "bg-sky-50 text-sky-800 border-sky-300"
+                                  }`}
+                                >
+                                  {label}
+                                </span>
+                              );
+                            })}
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold border rounded-xs ${
+                                proc.status === "CLOSED"
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                  : proc.status === "PENDING"
+                                  ? "bg-white text-slate-600 border-slate-300"
+                                  : "bg-blue-50 text-blue-800 border-blue-300"
+                              }`}
+                            >
+                              {proc.status}
+                            </span>
+                          </div>
                         </div>
                         <div className="grid grid-cols-4 gap-2 mt-2 text-[11px] font-mono tabular-nums">
                           <div>
@@ -3747,14 +3788,40 @@ function ProductionRegisterContent() {
                             )}
                             {stageClosedVisits.length > 0 && (
                               <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-600 font-mono">
-                                {stageClosedVisits.map((v, idx) => (
-                                  <span
-                                    key={v.id}
-                                    className="px-1.5 py-0.5 bg-white border border-slate-200 rounded-xs"
-                                  >
-                                    Visit {idx + 1} (Closed): IN {formatWeight3(v.grossInWeight)}g → OUT {formatWeight3(v.grossOutWeight)}g • Loss {formatWeight3(v.rawLossWeight)}g
-                                  </span>
-                                ))}
+                                {stageClosedVisits.map((v, idx) => {
+                                  const matchedLoss = (
+                                    selectedOrderRow.lossRecords ?? []
+                                  ).find(
+                                    (lr) =>
+                                      lr.processVisitId === v.id &&
+                                      lr.eligibilityStatus !== "VOIDED"
+                                  );
+                                  const visitSheetId =
+                                    matchedLoss !== undefined
+                                      ? matchedLoss.registerSheetId ?? null
+                                      : v.registerSheetId ?? null;
+                                  const visitSheetLabel = getSheetLabel(visitSheetId);
+                                  return (
+                                    <span
+                                      key={v.id}
+                                      className="inline-flex items-center gap-1.5 px-1.5 py-0.5 bg-white border border-slate-200 rounded-xs"
+                                    >
+                                      <span>
+                                        Visit {idx + 1} (Closed): IN {formatWeight3(v.grossInWeight)}g → OUT {formatWeight3(v.grossOutWeight)}g • Loss {formatWeight3(v.rawLossWeight)}g
+                                      </span>
+                                      <span
+                                        title={`Visit loss tracked in ${visitSheetLabel}`}
+                                        className={`px-1 leading-tight text-[9px] font-sans font-semibold border rounded-xs ${
+                                          visitSheetId
+                                            ? "bg-amber-50 text-amber-800 border-amber-300"
+                                            : "bg-sky-50 text-sky-800 border-sky-300"
+                                        }`}
+                                      >
+                                        {visitSheetLabel}
+                                      </span>
+                                    </span>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
