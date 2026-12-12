@@ -26,9 +26,11 @@ import {
   CalendarClock,
   Search,
   Keyboard,
+  HelpCircle,
 } from "lucide-react";
 import jsQR from "jsqr";
 import { StagingBanner } from "@/components/StagingBanner";
+import { HelpGuideModal } from "@/components/HelpGuideModal";
 import {
   clearAllClientCache,
   fetchCachedJson,
@@ -101,6 +103,7 @@ export const AppShell: React.FC<{
     Array<{ id: string; name: string; karigarCode: string; phone?: string | null }>
   >([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [goChordActive, setGoChordActive] = useState(false);
   const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
   const goChordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -271,6 +274,7 @@ export const AppShell: React.FC<{
         e.preventDefault();
         clearGoChord();
         setShortcutsOpen(false);
+        setHelpOpen(false);
         setQuickSearchOpen((v) => !v);
         return;
       }
@@ -280,16 +284,18 @@ export const AppShell: React.FC<{
         e.preventDefault();
         clearGoChord();
         setQuickSearchOpen(false);
+        setHelpOpen(false);
         setShortcutsOpen((v) => !v);
         return;
       }
 
       if (e.key === "Escape") {
         clearGoChord();
-        if (quickSearchOpen || shortcutsOpen || scannerModalOpen) {
+        if (quickSearchOpen || shortcutsOpen || scannerModalOpen || helpOpen) {
           setQuickSearchOpen(false);
           setShortcutsOpen(false);
           setScannerModalOpen(false);
+          setHelpOpen(false);
         }
         return;
       }
@@ -360,7 +366,7 @@ export const AppShell: React.FC<{
       clearGoChord();
       window.removeEventListener("keydown", handleShortcutKeyDown);
     };
-  }, [router, quickSearchOpen, shortcutsOpen, scannerModalOpen]);
+  }, [router, quickSearchOpen, shortcutsOpen, scannerModalOpen, helpOpen]);
 
   // Lazy-load data for Global Quick Search only when opened
   useEffect(() => {
@@ -1003,6 +1009,16 @@ export const AppShell: React.FC<{
 
             <button
               type="button"
+              onClick={() => setHelpOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-300 rounded-xs cursor-pointer"
+              title="Step-by-Step Software Guide (English / Hinglish)"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-blue-700" />
+              <span>Help</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setScannerError(null);
                 setScannerModalOpen(true);
@@ -1343,6 +1359,9 @@ export const AppShell: React.FC<{
           </div>
         </div>
       )}
+
+      {/* Step-by-Step Software Help Modal */}
+      <HelpGuideModal open={helpOpen} onClose={() => setHelpOpen(false)} />
 
       {/* Go-To Chord Helper Toast */}
       {goChordActive && (
