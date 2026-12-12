@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { StagingBanner } from "@/components/StagingBanner";
 import {
@@ -8,7 +8,8 @@ import {
   fetchActorCached,
   getCachedActor,
 } from "@/lib/client-cache";
-import { CheckCircle2, LogOut, MessageSquare, Play, Bell, X, ExternalLink } from "lucide-react";
+import { smartFilterAndRank } from "@/lib/smart-search";
+import { CheckCircle2, LogOut, MessageSquare, Play, Bell, X, ExternalLink, Search } from "lucide-react";
 
 type CadTab =
   | "APPROVED_POOL"
@@ -98,6 +99,8 @@ export default function CadDesignerDashboardPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [questionById, setQuestionById] = useState<Record<string, string>>({});
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadJobs = useCallback(async () => {
     const resolved = await fetchActorCached(false);
@@ -199,6 +202,71 @@ export default function CadDesignerDashboardPage() {
     router.push("/login");
   }
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (previewPhotoUrl) {
+          setPreviewPhotoUrl(null);
+          return;
+        }
+        if (document.activeElement === searchInputRef.current) {
+          if (searchQuery) setSearchQuery("");
+          else searchInputRef.current?.blur();
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (searchInputRef.current) {
+          e.preventDefault();
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewPhotoUrl, searchQuery]);
+
+  const visibleJobs = useMemo(() => {
+    const byTab = jobs.filter((j) => j.status === tab);
+    const q = searchQuery.trim();
+    if (!q) return byTab;
+    return smartFilterAndRank(byTab, q, (j) => [
+      { text: j.bagNumber, weight: 1.5 },
+      { text: j.orderName, weight: 1.3 },
+      { text: j.purityLabel, weight: 1.0 },
+      { text: j.instructions, weight: 0.85 },
+    ]);
+  }, [jobs, tab, searchQuery]);
+
+  const visibleApproved = useMemo(() => {
+    const byPool = approvedOrders.filter((r) => {
+      if (poolFilter === "UNCLAIMED") return r.claimStatus === "UNCLAIMED";
+      if (poolFilter === "MINE") return r.claimedByUserId === actor?.userId && r.claimStatus === "CLAIMED";
+      if (poolFilter === "DONE") return r.claimStatus === "DONE";
+      return true;
+    });
+    const q = searchQuery.trim();
+    if (!q) return byPool;
+    return smartFilterAndRank(byPool, q, (r) => [
+      { text: r.linkedBags.map((b) => b.bagNumber).join(" "), weight: 1.5 },
+      { text: r.requestNumber, weight: 1.4 },
+      { text: r.customerName, weight: 1.35 },
+      { text: r.customerCode, weight: 1.1 },
+      {
+        text: r.items.map((it) => `${it.name} ${it.code} ${it.purityLabel}`).join(" "),
+        weight: 1.2,
+      },
+      { text: r.claimedByName || r.doneByName || "", weight: 1.0 },
+      { text: `${r.customerNote || ""} ${r.managerVisibleNote || ""}`, weight: 0.8 },
+    ]);
+  }, [approvedOrders, poolFilter, actor?.userId, searchQuery]);
+
   if (loading || !actor) {
     return <div className="p-6 text-xs text-slate-500">Loading CAD Dashboard...</div>;
   }
@@ -210,13 +278,6 @@ export default function CadDesignerDashboardPage() {
     CHANGES_REQUIRED: jobs.filter((j) => j.status === "CHANGES_REQUIRED").length,
     CAD_READY: jobs.filter((j) => j.status === "CAD_READY").length,
   };
-  const visibleJobs = jobs.filter((j) => j.status === tab);
-  const visibleApproved = approvedOrders.filter((r) => {
-    if (poolFilter === "UNCLAIMED") return r.claimStatus === "UNCLAIMED";
-    if (poolFilter === "MINE") return r.claimedByUserId === actor.userId && r.claimStatus === "CLAIMED";
-    if (poolFilter === "DONE") return r.claimStatus === "DONE";
-    return true;
-  });
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -260,29 +321,54 @@ export default function CadDesignerDashboardPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2 bg-white border border-slate-200 rounded-lg p-2 text-xs">
-          {(
-            [
-              ["APPROVED_POOL", `Approved Customer Orders (${counts.APPROVED_POOL})`],
-              ["TO_START", `Assigned To Start (${counts.TO_START})`],
-              ["IN_PROGRESS", `In Progress (${counts.IN_PROGRESS})`],
-              ["CHANGES_REQUIRED", `Changes Required (${counts.CHANGES_REQUIRED})`],
-              ["CAD_READY", `CAD Ready (${counts.CAD_READY})`],
-            ] as const
-          ).map(([k, lbl]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTab(k)}
-              className={`px-3 py-1.5 rounded font-semibold cursor-pointer ${
-                tab === k
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg p-2 text-xs">
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["APPROVED_POOL", `Approved Customer Orders (${counts.APPROVED_POOL})`],
+                ["TO_START", `Assigned To Start (${counts.TO_START})`],
+                ["IN_PROGRESS", `In Progress (${counts.IN_PROGRESS})`],
+                ["CHANGES_REQUIRED", `Changes Required (${counts.CHANGES_REQUIRED})`],
+                ["CAD_READY", `CAD Ready (${counts.CAD_READY})`],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`px-3 py-1.5 rounded font-semibold cursor-pointer ${
+                  tab === k
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-72">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              data-page-search="true"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search bag #, REQ #, customer, design..."
+              className="w-full pl-8 pr-7 py-1.5 border border-slate-300 rounded bg-slate-50/70 focus:bg-white focus:outline-none focus:border-blue-600 text-xs"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                title="Clear search"
+                className="absolute right-1.5 top-1.5 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {tab === "APPROVED_POOL" ? (
