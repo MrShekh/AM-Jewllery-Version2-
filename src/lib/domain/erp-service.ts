@@ -14908,11 +14908,17 @@ export class ErpDomainService {
       // C1. Work in progress (Karigar Custody accounts + order process custody)
       let wipPhysicalTotal = ZERO;
       let wipFineTotal = ZERO;
+      const pMap = new Map(purities.map((p) => [p.id, p.displayLabel]));
+      const kMap = new Map(karigars.map((k) => [k.id, k.name]));
       const wipItems: Array<{
         orderId: string;
         bagNumber: string;
         orderName: string;
         registerSheetId: string | null;
+        purityLabel: string;
+        stageType: ProcessType | null;
+        stageStatus: string | null;
+        karigarName: string | null;
         custodyPhysical: string;
         custodyFine: string;
       }> = [];
@@ -14932,6 +14938,13 @@ export class ErpDomainService {
         );
         if (custPhys.gt(ZERO)) {
           const custFine = calculateFineEquivalent(custPhys, ord.touchSnapshot);
+          const sortedProcs = [...ordProcs].sort(
+            (a, b) => a.sequenceOrder - b.sequenceOrder
+          );
+          const activeProc =
+            sortedProcs.find((p) => p.custodyMetalWeight.gt(ZERO)) ??
+            sortedProcs.find((p) => p.status !== "CLOSED") ??
+            sortedProcs[sortedProcs.length - 1];
           wipPhysicalTotal = roundInternal(wipPhysicalTotal.add(custPhys));
           wipFineTotal = roundInternal(wipFineTotal.add(custFine));
           wipItems.push({
@@ -14939,11 +14952,28 @@ export class ErpDomainService {
             bagNumber: ord.bagNumber,
             orderName: ord.orderName,
             registerSheetId: ord.registerSheetId ?? null,
+            purityLabel:
+              pMap.get(ord.purityId) ?? `${ord.touchSnapshot.toFixed(1)}%`,
+            stageType: activeProc?.processType ?? null,
+            stageStatus: activeProc?.status ?? null,
+            karigarName: activeProc?.assignedKarigarId
+              ? kMap.get(activeProc.assignedKarigarId) ?? null
+              : null,
             custodyPhysical: custPhys.toFixed(3),
             custodyFine: custFine.toFixed(4),
           });
         }
       }
+      wipItems.sort((a, b) => {
+        const na = Number(a.bagNumber);
+        const nb = Number(b.bagNumber);
+        if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) {
+          return na - nb;
+        }
+        return a.bagNumber.localeCompare(b.bagNumber, undefined, {
+          numeric: true,
+        });
+      });
 
       // C2. Finished Goods awaiting delivery
       let fgPhysicalTotal = ZERO;
@@ -14985,7 +15015,6 @@ export class ErpDomainService {
 
       // C3. Outstanding process losses (unsettled fine loss)
       let outstandingLossFine = ZERO;
-      const kMap = new Map(karigars.map((k) => [k.id, k.name]));
       const lossItems: Array<{
         karigarId: string;
         karigarName: string;
