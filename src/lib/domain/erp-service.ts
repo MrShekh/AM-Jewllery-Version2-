@@ -14912,6 +14912,7 @@ export class ErpDomainService {
         orderId: string;
         bagNumber: string;
         orderName: string;
+        registerSheetId: string | null;
         custodyPhysical: string;
         custodyFine: string;
       }> = [];
@@ -14937,6 +14938,7 @@ export class ErpDomainService {
             orderId: ord.id,
             bagNumber: ord.bagNumber,
             orderName: ord.orderName,
+            registerSheetId: ord.registerSheetId ?? null,
             custodyPhysical: custPhys.toFixed(3),
             custodyFine: custFine.toFixed(4),
           });
@@ -15084,6 +15086,7 @@ export class ErpDomainService {
             orderId: o.id,
             bagNumber: o.bagNumber,
             orderName: o.orderName,
+            registerSheetId: o.registerSheetId ?? null,
             netWeight: (o.finishedNetMetalWeight ?? ZERO).toFixed(3),
           })),
           outstandingLossFine: outstandingLossFine.toFixed(4),

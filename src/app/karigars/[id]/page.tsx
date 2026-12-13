@@ -25,6 +25,7 @@ interface KarigarProfileResponse {
     totalRawLossWeight: string;
     totalFineLossWeight: string;
     currentCustodyWeight: string;
+    overallCustodyWeight?: string;
     pendingRecoverableFine: string;
     overallPendingRecoverableFine?: string;
     recoveredFineWeight: string;
@@ -56,6 +57,7 @@ interface KarigarProfileResponse {
     processType: ProcessType;
     processStatus: string;
     custodyWeight: string;
+    movedCustodyNote?: string | null;
     rawLossWeight: string;
     fineLossWeight: string;
     adPieces: number;
@@ -285,13 +287,18 @@ export default function KarigarProfilePage() {
 
                     <div className="bg-white border border-slate-200 rounded-xs p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                        2. Gold In Hand (Custody)
+                        2. Gold In Hand (This Karigar)
                       </div>
                       <div className="mt-1 text-xl font-bold font-mono text-slate-900">
                         {fmt3(profile.summary.currentCustodyWeight)} g
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        Unreturned gold currently with karigar
+                        {sheetFilter === "ALL"
+                          ? `Unreturned gold currently with ${profile.karigar.name} (All Folders)`
+                          : `In selected folder • Total with ${profile.karigar.name} (All Folders): ${fmt3(
+                              profile.summary.overallCustodyWeight ??
+                                profile.summary.currentCustodyWeight
+                            )} g`}
                       </div>
                     </div>
 
@@ -486,7 +493,12 @@ export default function KarigarProfilePage() {
                             </span>
                           </td>
                           <td className="p-2 text-right font-mono text-slate-700">
-                            {o.custodyWeight}
+                            <div>{o.custodyWeight}</div>
+                            {o.movedCustodyNote && (
+                              <div className="text-[10px] font-sans text-blue-700 bg-blue-50 border border-blue-200 rounded-xs px-1 py-0 mt-0.5 inline-block">
+                                {o.movedCustodyNote}
+                              </div>
+                            )}
                           </td>
                           <td className="p-2 text-right font-mono text-blue-800">
                             {o.adPieces > 0 ? o.adPieces : "—"}

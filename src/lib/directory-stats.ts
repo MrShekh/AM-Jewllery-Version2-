@@ -300,7 +300,6 @@ export async function getKarigarDirectoryStats(organizationId: string): Promise<
       where: {
         organizationId,
         eligibilityStatus: { not: "VOIDED" },
-        order: { status: { not: "CANCELLED" } },
       },
       select: {
         karigarId: true,
@@ -388,8 +387,15 @@ export async function getKarigarProfileWorkspace(
       : {};
   const hasSheetFilter = sheetId === "ACTIVE" || (Boolean(sheetId) && sheetId !== "ALL");
 
-  const [karigarRow, processes, losses, recoveryWorkspace, allRecoveryWorkspace, sheets] =
-    await Promise.all([
+  const [
+    karigarRow,
+    processes,
+    losses,
+    recoveryWorkspace,
+    allRecoveryWorkspace,
+    sheets,
+    overallCustodyAgg,
+  ] = await Promise.all([
     prisma.karigar.findFirst({
       where: { id: karigarId, organizationId: actor.organizationId },
       include: { capabilities: true },
@@ -432,6 +438,7 @@ export async function getKarigarProfileWorkspace(
             orderName: true,
             status: true,
             deliveryStatus: true,
+            registerSheetId: true,
             orderDate: true,
             updatedAt: true,
             touchSnapshot: true,
@@ -459,7 +466,6 @@ export async function getKarigarProfileWorkspace(
         karigarId,
         eligibilityStatus: { not: "VOIDED" },
         ...sheetWhere,
-        order: { status: { not: "CANCELLED" } },
       },
       include: {
         order: {
@@ -490,11 +496,26 @@ export async function getKarigarProfileWorkspace(
       orderBy: { sheetNumber: "desc" },
       select: { id: true, sheetNumber: true, title: true },
     }),
+    hasSheetFilter
+      ? prisma.orderProcess.aggregate({
+          where: {
+            organizationId: actor.organizationId,
+            assignedKarigarId: karigarId,
+            order: { status: { not: "CANCELLED" } },
+          },
+          _sum: { custodyMetalWeight: true },
+        })
+      : Promise.resolve(null),
   ]);
 
   if (!karigarRow) {
     throw new NotFoundError("Karigar not found");
   }
+
+  const sheetTitleMap = new Map(sheets.map((s) => [s.id, s.title]));
+  const overallCustodyNum = overallCustodyAgg
+    ? Number(overallCustodyAgg._sum.custodyMetalWeight || 0)
+    : null;
 
   const orderIds = new Set<string>();
   const activeOrderIds = new Set<string>();
@@ -553,11 +574,25 @@ export async function getKarigarProfileWorkspace(
   const orderProcessRows = processes.map((proc) => {
     orderIds.add(proc.orderId);
     const isDelivered = proc.order.deliveryStatus === "DELIVERED";
-    if (!isDelivered && proc.status !== "CLOSED") {
+    const orderMatchesSelectedSheet = !hasSheetFilter
+      ? true
+      : sheetId === "ACTIVE"
+      ? (proc.order.registerSheetId ?? null) === null
+      : proc.order.registerSheetId === sheetId;
+    if (orderMatchesSelectedSheet && !isDelivered && proc.status !== "CLOSED") {
       activeOrderIds.add(proc.orderId);
     }
-    const cust = Number(proc.custodyMetalWeight || 0);
-    currentCustodyWeight += cust;
+    const rawCust = Number(proc.custodyMetalWeight || 0);
+    const folderCust = orderMatchesSelectedSheet ? rawCust : 0;
+    currentCustodyWeight += folderCust;
+    const movedCustodyNote =
+      !orderMatchesSelectedSheet && rawCust > 0
+        ? `Moved (${rawCust.toFixed(3)}g in ${
+            proc.order.registerSheetId
+              ? sheetTitleMap.get(proc.order.registerSheetId) || "Saved Folder"
+              : "Active Sheet"
+          })`
+        : null;
 
     const p = proc.order.purity;
     if (!karatMap.has(p.id)) {
@@ -595,7 +630,8 @@ export async function getKarigarProfileWorkspace(
       orderStatus: proc.order.status,
       processType: proc.processType,
       processStatus: proc.status,
-      custodyWeight: cust.toFixed(3),
+      custodyWeight: folderCust.toFixed(3),
+      movedCustodyNote,
       rawLossWeight: procLoss.raw.toFixed(3),
       fineLossWeight: procLoss.fine.toFixed(3),
       adPieces,
@@ -640,6 +676,9 @@ export async function getKarigarProfileWorkspace(
       totalRawLossWeight: totalRawLoss.toFixed(3),
       totalFineLossWeight: totalFineLoss.toFixed(3),
       currentCustodyWeight: currentCustodyWeight.toFixed(3),
+      overallCustodyWeight: (
+        overallCustodyNum !== null ? overallCustodyNum : currentCustodyWeight
+      ).toFixed(3),
       pendingRecoverableFine:
         karigarSummaryFromRecovery?.outstandingFine ?? "0.000",
       overallPendingRecoverableFine:

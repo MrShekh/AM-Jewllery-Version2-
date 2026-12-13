@@ -68,6 +68,7 @@ interface DashboardSummary {
       orderId: string;
       bagNumber: string;
       orderName: string;
+      registerSheetId?: string | null;
       custodyPhysical: string;
       custodyFine: string;
     }>;
@@ -77,6 +78,7 @@ interface DashboardSummary {
       orderId: string;
       bagNumber: string;
       orderName: string;
+      registerSheetId?: string | null;
       netWeight: string;
     }>;
     outstandingLossFine: string;
@@ -128,6 +130,9 @@ export default function DashboardPage() {
       completedCount: number;
       totalIssuedWeight: string;
       totalLossWeight: string;
+      wipBagCount?: number;
+      wipPhysicalWeight?: string;
+      wipFineWeight?: string;
       totalMakingCharge?: string;
     }>
   >([]);
@@ -378,6 +383,19 @@ export default function DashboardPage() {
                   <div className="text-[11px] font-mono text-slate-700 mt-0.5">
                     Issued: {f.totalIssuedWeight}g • Loss: {f.totalLossWeight}g
                   </div>
+                  {f.wipFineWeight !== undefined && (
+                    <div
+                      className={`text-[11px] font-mono mt-0.5 ${
+                        Number(f.wipFineWeight) > 0
+                          ? "font-semibold text-amber-800"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      With Karigars: {formatWeight3(f.wipFineWeight)}g fine (
+                      {formatWeight3(f.wipPhysicalWeight || 0)}g raw •{" "}
+                      {f.wipBagCount ?? 0} bags)
+                    </div>
+                  )}
                   {user?.role === "OWNER_ADMIN" &&
                     f.totalMakingCharge !== undefined && (
                       <div className="text-[11px] font-mono font-bold text-emerald-700 mt-0.5">
@@ -943,23 +961,58 @@ export default function DashboardPage() {
                         Work with karigars / between processes (
                         {formatWeight3(summary.groupC_productionAndRecovery.wipFine)} g fine)
                       </div>
+                      {folderSummaries.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+                          {folderSummaries.map((f) => (
+                            <span
+                              key={f.id}
+                              className={`px-1.5 py-0.5 rounded border font-mono ${
+                                f.id === "ACTIVE"
+                                  ? "bg-blue-50 border-blue-200 text-blue-900"
+                                  : "bg-amber-50 border-amber-200 text-amber-900"
+                              }`}
+                            >
+                              {f.id === "ACTIVE" ? "Active Sheet" : f.title}:{" "}
+                              {formatWeight3(f.wipFineWeight || 0)}g fine (
+                              {f.wipBagCount ?? 0} bags)
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {summary.groupC_productionAndRecovery.wipOrders.length === 0 ? (
                         <div className="text-slate-400">None</div>
                       ) : (
                         <ul className="mt-1 space-y-0.5">
-                          {summary.groupC_productionAndRecovery.wipOrders.map((w) => (
-                            <li key={w.orderId} className="flex justify-between">
-                              <Link
-                                href={`/production-register?order=${w.orderId}`}
-                                className="text-blue-700 hover:underline"
-                              >
-                                Bag #{w.bagNumber} ({w.orderName})
-                              </Link>
-                              <span className="tabular-nums font-medium">
-                                {formatWeight3(w.custodyFine)} g fine
-                              </span>
-                            </li>
-                          ))}
+                          {summary.groupC_productionAndRecovery.wipOrders.map((w) => {
+                            const fTitle = w.registerSheetId
+                              ? folderSummaries.find((f) => f.id === w.registerSheetId)
+                                  ?.title || "Saved Folder"
+                              : "Active Sheet";
+                            return (
+                              <li key={w.orderId} className="flex justify-between items-center gap-2">
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <Link
+                                    href={`/production-register?order=${w.orderId}`}
+                                    className="text-blue-700 hover:underline truncate"
+                                  >
+                                    Bag #{w.bagNumber} ({w.orderName})
+                                  </Link>
+                                  <span
+                                    className={`px-1 py-0 text-[9px] font-semibold rounded border shrink-0 ${
+                                      w.registerSheetId
+                                        ? "bg-amber-50 text-amber-800 border-amber-200"
+                                        : "bg-blue-50 text-blue-800 border-blue-200"
+                                    }`}
+                                  >
+                                    {fTitle}
+                                  </span>
+                                </span>
+                                <span className="tabular-nums font-medium shrink-0">
+                                  {formatWeight3(w.custodyFine)} g fine
+                                </span>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </div>
@@ -974,19 +1027,37 @@ export default function DashboardPage() {
                       ) : (
                         <ul className="mt-1 space-y-0.5">
                           {summary.groupC_productionAndRecovery.finishedGoodsOrders.map(
-                            (fg) => (
-                              <li key={fg.orderId} className="flex justify-between">
-                                <Link
-                                  href={`/production-register?order=${fg.orderId}`}
-                                  className="text-blue-700 hover:underline"
-                                >
-                                  Bag #{fg.bagNumber} ({fg.orderName})
-                                </Link>
-                                <span className="tabular-nums font-medium">
-                                  {formatWeight3(fg.netWeight)} g net
-                                </span>
-                              </li>
-                            )
+                            (fg) => {
+                              const fgTitle = fg.registerSheetId
+                                ? folderSummaries.find(
+                                    (f) => f.id === fg.registerSheetId
+                                  )?.title || "Saved Folder"
+                                : "Active Sheet";
+                              return (
+                                <li key={fg.orderId} className="flex justify-between items-center gap-2">
+                                  <span className="flex items-center gap-1.5 min-w-0">
+                                    <Link
+                                      href={`/production-register?order=${fg.orderId}`}
+                                      className="text-blue-700 hover:underline truncate"
+                                    >
+                                      Bag #{fg.bagNumber} ({fg.orderName})
+                                    </Link>
+                                    <span
+                                      className={`px-1 py-0 text-[9px] font-semibold rounded border shrink-0 ${
+                                        fg.registerSheetId
+                                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                                          : "bg-blue-50 text-blue-800 border-blue-200"
+                                      }`}
+                                    >
+                                      {fgTitle}
+                                    </span>
+                                  </span>
+                                  <span className="tabular-nums font-medium shrink-0">
+                                    {formatWeight3(fg.netWeight)} g net
+                                  </span>
+                                </li>
+                              );
+                            }
                           )}
                         </ul>
                       )}

@@ -1558,30 +1558,49 @@ function ProductionRegisterContent() {
     [savedSheets, loadRegister]
   );
 
-  const sheetRows = useMemo(() => {
-    const bySheet =
-      activeSheetId === "ALL"
-        ? rows
-        : activeSheetId === "ACTIVE"
-        ? rows.filter((r) => (r.order.registerSheetId ?? null) === null)
-        : rows.filter(
-            (r) =>
-              r.order.registerSheetId === activeSheetId ||
-              r.lossRecords.some((l) => l.registerSheetId === activeSheetId) ||
-              r.visits.some((v) => v.registerSheetId === activeSheetId)
-          );
+  const isBilledOrDeliveredRow = useCallback(
+    (r: RegisterOrderRow) =>
+      r.order.deliveryStatus === "DELIVERED" ||
+      r.order.billingStatus === "BILLED" ||
+      r.order.status === "DELIVERED",
+    []
+  );
 
-    if (!statusFilter || statusFilter === "ALL") return bySheet;
+  const bySheetRows = useMemo(() => {
+    return activeSheetId === "ALL"
+      ? rows
+      : activeSheetId === "ACTIVE"
+      ? rows.filter((r) => (r.order.registerSheetId ?? null) === null)
+      : rows.filter(
+          (r) =>
+            r.order.registerSheetId === activeSheetId ||
+            r.lossRecords.some((l) => l.registerSheetId === activeSheetId) ||
+            r.visits.some((v) => v.registerSheetId === activeSheetId)
+        );
+  }, [rows, activeSheetId]);
+
+  const sheetRows = useMemo(() => {
+    if (!statusFilter || statusFilter === "ALL") return bySheetRows;
     if (statusFilter === "ACTIVE") {
-      return bySheet.filter(
+      return bySheetRows.filter(
         (r) =>
-          r.order.status !== "DELIVERED" &&
+          !isBilledOrDeliveredRow(r) &&
           r.order.status !== "CANCELLED" &&
           r.order.status !== "CANCELLATION_PENDING_RECONCILIATION"
       );
     }
-    return bySheet.filter((r) => r.order.status === statusFilter);
-  }, [rows, activeSheetId, statusFilter]);
+    if (statusFilter === "DELIVERED") {
+      return bySheetRows.filter((r) => isBilledOrDeliveredRow(r));
+    }
+    if (statusFilter === "COMPLETED") {
+      return bySheetRows.filter(
+        (r) => r.order.status === "COMPLETED" && !isBilledOrDeliveredRow(r)
+      );
+    }
+    return bySheetRows.filter(
+      (r) => r.order.status === statusFilter && !isBilledOrDeliveredRow(r)
+    );
+  }, [bySheetRows, statusFilter, isBilledOrDeliveredRow]);
 
   const locationCounts = useMemo(() => {
     const counts = {
@@ -1600,12 +1619,17 @@ function ProductionRegisterContent() {
       if (getEffectivePrintCount(r) > 0) counts.PRINTED += 1;
       else counts.NOT_PRINTED += 1;
       const loc = getOrderLocation(r);
-      if (loc.type in counts) {
+      if (loc.type !== "DELIVERED" && loc.type in counts) {
         counts[loc.type as keyof typeof counts] += 1;
       }
     }
+    for (const r of bySheetRows) {
+      if (isBilledOrDeliveredRow(r)) {
+        counts.DELIVERED += 1;
+      }
+    }
     return counts;
-  }, [sheetRows, getEffectivePrintCount, getOrderLocation]);
+  }, [sheetRows, bySheetRows, getEffectivePrintCount, getOrderLocation, isBilledOrDeliveredRow]);
 
   const displayRows = useMemo(() => {
     const byLocation =
@@ -2762,8 +2786,23 @@ function ProductionRegisterContent() {
                 type="button"
                 onClick={() => {
                   setLocationFilter(fKey);
-                  if (fKey === "DELIVERED" && statusFilter === "ACTIVE") {
+                  if (
+                    fKey === "DELIVERED" &&
+                    statusFilter !== "ALL" &&
+                    statusFilter !== "DELIVERED"
+                  ) {
                     setStatusFilter("ALL");
+                  } else if (fKey === "COMPLETED" && statusFilter === "DELIVERED") {
+                    setStatusFilter("ALL");
+                  } else if (
+                    (fKey === "FILING" ||
+                      fKey === "FREE_POLISH" ||
+                      fKey === "SETTING" ||
+                      fKey === "FINAL_POLISH" ||
+                      fKey === "CAD_DESIGNER") &&
+                    (statusFilter === "COMPLETED" || statusFilter === "DELIVERED")
+                  ) {
+                    setStatusFilter("ACTIVE");
                   }
                 }}
                 className={`px-2.5 py-1 rounded-xs font-bold border cursor-pointer ${
