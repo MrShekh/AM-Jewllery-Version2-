@@ -46,6 +46,7 @@ interface OrderRow {
   id: string;
   bagNumber: string;
   orderName: string;
+  photoUrl?: string | null;
   date: string;
   status: string;
   displayTabStatus: OrderTab;
@@ -217,6 +218,10 @@ export default function CustomerProfilePage() {
     "ALL" | "ORDERS" | "BILLS" | "RECEIPTS"
   >("BILLS");
   const [monthFilter, setMonthFilter] = useState<string>("");
+  const [previewOrderPhoto, setPreviewOrderPhoto] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
 
   // Edit Customer Form
   const [isEditingCustomer, setIsEditingCustomer] = useState(false);
@@ -2791,6 +2796,9 @@ export default function CustomerProfilePage() {
                       Bag #
                     </th>
                     <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                      Photo
+                    </th>
+                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">
                       Order
                     </th>
                     <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">
@@ -2812,6 +2820,34 @@ export default function CustomerProfilePage() {
                     <tr key={o.id} className="hover:bg-gray-50">
                       <td className="px-3 py-2.5 font-semibold text-gray-900">
                         #{o.bagNumber}
+                      </td>
+                      <td className="px-3 py-2">
+                        {o.photoUrl ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewOrderPhoto({
+                                url: o.photoUrl!,
+                                title: `Bag #${o.bagNumber} — ${o.orderName}`,
+                              })
+                            }
+                            className="block rounded border border-gray-200 overflow-hidden hover:ring-2 hover:ring-blue-500 cursor-pointer"
+                            title="Click to enlarge photo"
+                          >
+                            <img
+                              src={o.photoUrl}
+                              alt={`Bag #${o.bagNumber} ${o.orderName}`}
+                              className="w-11 h-11 object-cover block"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = "none";
+                              }}
+                            />
+                          </button>
+                        ) : (
+                          <div className="w-11 h-11 rounded border border-dashed border-gray-300 bg-gray-50 flex items-center justify-center text-[10px] text-gray-400">
+                            No Img
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-gray-800">
                         {o.orderName}{" "}
@@ -4010,6 +4046,38 @@ export default function CustomerProfilePage() {
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewOrderPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setPreviewOrderPhoto(null)}
+        >
+          <div
+            className="bg-white rounded-md shadow-xl max-w-lg w-full overflow-hidden border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200 bg-slate-50">
+              <span className="text-sm font-bold text-slate-900">
+                {previewOrderPhoto.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewOrderPhoto(null)}
+                className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="p-4 flex items-center justify-center bg-slate-100">
+              <img
+                src={previewOrderPhoto.url}
+                alt={previewOrderPhoto.title}
+                className="max-h-[70vh] w-auto object-contain rounded"
+              />
             </div>
           </div>
         </div>

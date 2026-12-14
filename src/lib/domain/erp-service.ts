@@ -13198,6 +13198,7 @@ export class ErpDomainService {
           id: o.id,
           bagNumber: o.bagNumber,
           orderName: o.orderName,
+          photoUrl: o.photoUrl ?? null,
           date: formatKolkataDateYYYYMMDD(o.orderDate),
           status: o.status,
           displayTabStatus,
