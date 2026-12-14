@@ -81,6 +81,7 @@ interface RegisterOrderRow {
     status: string;
     deliveryStatus?: string;
     billingStatus?: string;
+    cancellationReason?: string | null;
     registerSheetId?: string | null;
     initialIssuedMetalWeight: string;
     retainedStoneWeight: string;
@@ -281,6 +282,7 @@ function ProductionRegisterContent() {
     | "FINAL_POLISH"
     | "COMPLETED"
     | "DELIVERED"
+    | "CANCELLED"
   >("ALL");
   const [cadDesignerName, setCadDesignerName] = useState("");
   const [savingHolder, setSavingHolder] = useState(false);
@@ -1422,6 +1424,13 @@ function ProductionRegisterContent() {
 
 
 
+  const isMeltedOrder = useCallback(
+    (o: RegisterOrderRow["order"]) =>
+      o.status === "CANCELLED" &&
+      Boolean(o.cancellationReason && /\[MELTED\s*->/i.test(o.cancellationReason)),
+    []
+  );
+
   const getOrderLocation = useCallback(
     (r: RegisterOrderRow) => {
       const tr = jobCardTracking[r.order.id];
@@ -1436,7 +1445,10 @@ function ProductionRegisterContent() {
         return { type: "COMPLETED" as const, label: "Completed / Ready" };
       }
       if (r.order.status === "CANCELLED") {
-        return { type: "OFFICE" as const, label: "Cancelled" };
+        return {
+          type: "CANCELLED" as const,
+          label: isMeltedOrder(r.order) ? "Melted to Stock" : "Cancelled",
+        };
       }
       const activeStage = r.processes.find(
         (p) => p.status !== "CLOSED" && Number(p.latestGrossInWeight || 0) > 0
@@ -1465,7 +1477,7 @@ function ProductionRegisterContent() {
         label: anyClosed ? "In Office (Between Stages)" : "In Office (New)",
       };
     },
-    [jobCardTracking]
+    [jobCardTracking, isMeltedOrder]
   );
 
   const getEffectivePrintCount = useCallback(
@@ -1478,7 +1490,7 @@ function ProductionRegisterContent() {
       }
       return 0;
     },
-    [jobCardTracking]
+    [jobCardTracking, isMeltedOrder]
   );
 
   const moveOrderToSheet = useCallback(
@@ -1614,18 +1626,26 @@ function ProductionRegisterContent() {
       FINAL_POLISH: 0,
       COMPLETED: 0,
       DELIVERED: 0,
+      CANCELLED: 0,
     };
     for (const r of sheetRows) {
       if (getEffectivePrintCount(r) > 0) counts.PRINTED += 1;
       else counts.NOT_PRINTED += 1;
       const loc = getOrderLocation(r);
-      if (loc.type !== "DELIVERED" && loc.type in counts) {
+      if (
+        loc.type !== "DELIVERED" &&
+        loc.type !== "CANCELLED" &&
+        loc.type in counts
+      ) {
         counts[loc.type as keyof typeof counts] += 1;
       }
     }
     for (const r of bySheetRows) {
       if (isBilledOrDeliveredRow(r)) {
         counts.DELIVERED += 1;
+      }
+      if (r.order.status === "CANCELLED") {
+        counts.CANCELLED += 1;
       }
     }
     return counts;
@@ -1832,6 +1852,26 @@ function ProductionRegisterContent() {
         id: "currentProcess",
         header: "Current Process",
         cell: ({ row }) => {
+          if (row.original.order.status === "CANCELLED") {
+            const melted = isMeltedOrder(row.original.order);
+            const hasLoss = Number(row.original.order.totalRawLossWeight || 0) > 0;
+            return (
+              <div className="text-[11px]">
+                <div
+                  className={`font-semibold ${
+                    melted ? "text-orange-800" : "text-slate-700"
+                  }`}
+                >
+                  {melted ? "Melted to Stock" : "Cancelled"}
+                </div>
+                {hasLoss && (
+                  <div className="text-[10px] font-medium text-rose-700">
+                    Loss to recover
+                  </div>
+                )}
+              </div>
+            );
+          }
           const openProc = row.original.processes.find(
             (p) => p.status !== "CLOSED"
           );
@@ -1864,6 +1904,8 @@ function ProductionRegisterContent() {
           const locClass =
             loc.type === "COMPLETED"
               ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+              : loc.type === "CANCELLED"
+              ? "bg-orange-50 text-orange-800 border-orange-300"
               : loc.type === "CAD_DESIGNER"
               ? "bg-purple-50 text-purple-800 border-purple-300"
               : loc.type === "OFFICE"
@@ -2655,15 +2697,24 @@ function ProductionRegisterContent() {
               />
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStatusFilter(val);
+                  if (val === "CANCELLED") {
+                    setLocationFilter("CANCELLED");
+                  } else if (locationFilter === "CANCELLED") {
+                    setLocationFilter("ALL");
+                  }
+                }}
                 className="px-2 py-1.5 text-xs border border-slate-300 rounded-xs bg-white"
               >
                 <option value="ACTIVE">Active Orders</option>
-                <option value="ALL">All Orders (Incl. Billed)</option>
+                <option value="ALL">All Orders (Incl. Billed &amp; Melted)</option>
                 <option value="CREATED">Not Started</option>
                 <option value="IN_PROCESS">With Karigar / In Process</option>
                 <option value="COMPLETED">Completed (Ready to Bill)</option>
                 <option value="DELIVERED">Billed / Delivered</option>
+                <option value="CANCELLED">Melted / Cancelled</option>
               </select>
               <select
                 value={purityFilter}
@@ -2779,6 +2830,7 @@ function ProductionRegisterContent() {
                 ["FINAL_POLISH", `Final Polish (${locationCounts.FINAL_POLISH})`],
                 ["COMPLETED", `Completed (${locationCounts.COMPLETED})`],
                 ["DELIVERED", `Billed / Delivered (${locationCounts.DELIVERED})`],
+                ["CANCELLED", `Melted / Cancelled (${locationCounts.CANCELLED})`],
               ] as const
             ).map(([fKey, fLabel]) => (
               <button
@@ -2786,7 +2838,9 @@ function ProductionRegisterContent() {
                 type="button"
                 onClick={() => {
                   setLocationFilter(fKey);
-                  if (
+                  if (fKey === "CANCELLED") {
+                    setStatusFilter("CANCELLED");
+                  } else if (
                     fKey === "DELIVERED" &&
                     statusFilter !== "ALL" &&
                     statusFilter !== "DELIVERED"
@@ -2794,6 +2848,13 @@ function ProductionRegisterContent() {
                     setStatusFilter("ALL");
                   } else if (fKey === "COMPLETED" && statusFilter === "DELIVERED") {
                     setStatusFilter("ALL");
+                  } else if (
+                    fKey === "COMPLETED" &&
+                    statusFilter === "CANCELLED"
+                  ) {
+                    setStatusFilter("COMPLETED");
+                  } else if (statusFilter === "CANCELLED") {
+                    setStatusFilter(fKey === "ALL" ? "ALL" : "ACTIVE");
                   } else if (
                     (fKey === "FILING" ||
                       fKey === "FREE_POLISH" ||
@@ -2807,7 +2868,11 @@ function ProductionRegisterContent() {
                 }}
                 className={`px-2.5 py-1 rounded-xs font-bold border cursor-pointer ${
                   locationFilter === fKey
-                    ? "bg-slate-900 text-white border-slate-900"
+                    ? fKey === "CANCELLED"
+                      ? "bg-orange-700 text-white border-orange-700"
+                      : "bg-slate-900 text-white border-slate-900"
+                    : fKey === "CANCELLED" && locationCounts.CANCELLED > 0
+                    ? "bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100"
                     : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
                 }`}
               >
@@ -2929,6 +2994,15 @@ function ProductionRegisterContent() {
               </span>
             </div>
           </div>
+
+          {/* Melted / Cancelled Notice Banner */}
+          {(statusFilter === "CANCELLED" || locationFilter === "CANCELLED") && (
+            <div className="p-2.5 bg-orange-50 border border-orange-300 rounded-xs text-xs text-orange-950">
+              <strong>Melted / Cancelled Bags:</strong> Gold from melted bags has been returned to Admin Stock,{" "}
+              <strong>but karigar process losses recorded before melting still need to be recovered</strong>{" "}
+              (kept in each karigar&apos;s Recovery &amp; Settlement balance).
+            </div>
+          )}
 
           {/* Column Visibility Toggles */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
@@ -3274,6 +3348,31 @@ function ProductionRegisterContent() {
                 </button>
               </div>
             </div>
+
+            {selectedOrderRow.order.status === "CANCELLED" && (
+              <div className="p-3 bg-orange-50 border border-orange-300 rounded-xs text-xs text-orange-950 space-y-1">
+                <div className="font-bold text-orange-900">
+                  {isMeltedOrder(selectedOrderRow.order)
+                    ? "Melted Bag — Karigar Losses Still Need To Be Recovered"
+                    : "Cancelled Order"}
+                </div>
+                {selectedOrderRow.order.cancellationReason && (
+                  <div className="text-slate-700 font-mono text-[11px]">
+                    {selectedOrderRow.order.cancellationReason}
+                  </div>
+                )}
+                {Number(selectedOrderRow.order.totalRawLossWeight || 0) > 0 && (
+                  <div>
+                    Remaining gold was returned to Admin Stock, while process loss (
+                    <strong className="font-mono text-rose-800">
+                      {selectedOrderRow.order.totalRawLossWeight} g raw /{" "}
+                      {selectedOrderRow.order.totalFineLossWeight} g fine
+                    </strong>
+                    ) stays active for karigar recovery.
+                  </div>
+                )}
+              </div>
+            )}
 
             {actionError && (
               <div className="p-2.5 bg-red-50 border border-red-300 text-red-800 text-xs font-medium rounded-xs">

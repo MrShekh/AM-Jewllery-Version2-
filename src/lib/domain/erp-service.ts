@@ -1421,6 +1421,15 @@ export class ErpDomainService {
             const ts = Date.now();
 
             if (netIssued.gt(ZERO)) {
+              if (newPoolAcct.cachedPhysicalBalance.lt(netIssued)) {
+                throw new ValidationError(
+                  `Insufficient ${purity.displayLabel} stock (${newPoolAcct.cachedPhysicalBalance.toFixed(
+                    3
+                  )}g available, need ${netIssued.toFixed(
+                    3
+                  )}g). Convert or add ${purity.displayLabel} stock first before changing karat.`
+                );
+              }
               const oldIssuedFine = calculateFineEquivalent(
                 netIssued,
                 oldPurity.touchPercent
