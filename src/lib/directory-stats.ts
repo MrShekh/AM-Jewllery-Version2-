@@ -605,13 +605,13 @@ export async function getKarigarProfileWorkspace(
       pendingHandoffCustodyWeight += folderCust;
     }
     currentCustodyWeight += folderCust;
+    const orderCurrentSheetLabel = proc.order.registerSheetId
+      ? sheetTitleMap.get(proc.order.registerSheetId) || "Saved Folder"
+      : "Active Sheet";
+    const isCrossSheet = hasSheetFilter && !orderMatchesSelectedSheet;
     const movedCustodyNote =
       !orderMatchesSelectedSheet && rawCust > 0
-        ? `Moved (${rawCust.toFixed(3)}g in ${
-            proc.order.registerSheetId
-              ? sheetTitleMap.get(proc.order.registerSheetId) || "Saved Folder"
-              : "Active Sheet"
-          })`
+        ? `Moved (${rawCust.toFixed(3)}g in ${orderCurrentSheetLabel})`
         : null;
 
     const p = proc.order.purity;
@@ -652,6 +652,8 @@ export async function getKarigarProfileWorkspace(
       processStatus: proc.status,
       custodyWeight: folderCust.toFixed(3),
       movedCustodyNote,
+      orderCurrentSheetLabel,
+      isCrossSheet,
       rawLossWeight: procLoss.raw.toFixed(3),
       fineLossWeight: procLoss.fine.toFixed(3),
       adPieces,

@@ -62,6 +62,8 @@ interface KarigarProfileResponse {
     processStatus: string;
     custodyWeight: string;
     movedCustodyNote?: string | null;
+    orderCurrentSheetLabel?: string;
+    isCrossSheet?: boolean;
     rawLossWeight: string;
     fineLossWeight: string;
     adPieces: number;
@@ -484,6 +486,13 @@ export default function KarigarProfilePage() {
 
             {/* Orders & Process Work History — Defaults to Active / Going On Only */}
             {(() => {
+              const selectedSheetLabel =
+                sheetFilter === "ALL"
+                  ? "All Folders"
+                  : sheetFilter === "ACTIVE"
+                  ? "Active Sheet"
+                  : profile.sheets?.find((s) => s.id === sheetFilter)?.title ||
+                    "Selected Folder";
               const activeList = profile.orders.filter(
                 (o) => o.processStatus === "IN_PROGRESS"
               );
@@ -499,9 +508,10 @@ export default function KarigarProfilePage() {
                   : orderViewTab === "PENDING"
                   ? pendingList
                   : closedList;
-              const q = orderSearch.trim().toLowerCase();
+              const q = orderSearch.trim().replace(/^#/, "").toLowerCase();
+              const searchPool = q ? profile.orders : baseList;
               const visibleOrders = q
-                ? baseList.filter(
+                ? searchPool.filter(
                     (o) =>
                       o.bagNumber.toLowerCase().includes(q) ||
                       o.orderName.toLowerCase().includes(q) ||
@@ -558,13 +568,22 @@ export default function KarigarProfilePage() {
                         </button>
                       </div>
                     </div>
-                    <input
-                      type="text"
-                      value={orderSearch}
-                      onChange={(e) => setOrderSearch(e.target.value)}
-                      placeholder="Search Bag #, order, customer..."
-                      className="px-2.5 py-1 text-xs border border-slate-300 rounded-xs bg-white min-w-[210px]"
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {q && (
+                        <span className="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-800 border border-blue-200 rounded-xs">
+                          Searching all tabs ({visibleOrders.length} match
+                          {visibleOrders.length === 1 ? "" : "es"} in{" "}
+                          {selectedSheetLabel})
+                        </span>
+                      )}
+                      <input
+                        type="text"
+                        value={orderSearch}
+                        onChange={(e) => setOrderSearch(e.target.value)}
+                        placeholder="Search Bag #, order, customer..."
+                        className="px-2.5 py-1 text-xs border border-slate-300 rounded-xs bg-white min-w-[210px]"
+                      />
+                    </div>
                   </div>
                   <div className="overflow-x-auto border border-slate-200 rounded-xs">
                     <table className="w-full text-xs border-collapse">
@@ -588,7 +607,7 @@ export default function KarigarProfilePage() {
                           <tr>
                             <td colSpan={11} className="p-4 text-center text-slate-500">
                               {q
-                                ? `No orders matching "${orderSearch}" in this tab.`
+                                ? `No orders matching "${orderSearch}" across any tab in ${selectedSheetLabel}.`
                                 : orderViewTab === "ACTIVE"
                                 ? `No active orders currently running with ${profile.karigar.name}${
                                     sheetFilter !== "ALL" ? " in this folder" : ""
@@ -643,6 +662,19 @@ export default function KarigarProfilePage() {
                                     ? "WAITING NEXT STAGE"
                                     : "COMPLETED"}
                                 </span>
+                                {o.isCrossSheet && (
+                                  <div className="text-[10px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-xs px-1.5 py-0.5 mt-1 inline-block">
+                                    {Number(o.rawLossWeight || 0) > 0
+                                      ? `Loss in ${selectedSheetLabel} • ${
+                                          o.processStatus === "CLOSED"
+                                            ? "In"
+                                            : "Active in"
+                                        } ${o.orderCurrentSheetLabel || "another sheet"}`
+                                      : `Currently in ${
+                                          o.orderCurrentSheetLabel || "another sheet"
+                                        }`}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2 text-right font-mono text-slate-700">
                                 <div>{o.custodyWeight}</div>
