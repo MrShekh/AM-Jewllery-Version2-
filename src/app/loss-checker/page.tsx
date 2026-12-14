@@ -62,6 +62,9 @@ export default function QrLossCheckerPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const handleScanLookupRef = useRef<(rawValue: string) => Promise<void>>(
+    async () => {}
+  );
 
   useEffect(() => {
     void fetchActorCached().then((a) => {
@@ -137,6 +140,24 @@ export default function QrLossCheckerPage() {
     },
     [loadingScan]
   );
+
+  handleScanLookupRef.current = handleScanLookup;
+
+  useEffect(() => {
+    const handleLossCheckerScan = (e: Event) => {
+      const detail = (e as CustomEvent<{ query?: string }>).detail;
+      const q = detail?.query?.trim();
+      if (q) {
+        void handleScanLookupRef.current(q);
+      }
+    };
+    window.addEventListener("am-erp:loss-checker-scan", handleLossCheckerScan);
+    return () =>
+      window.removeEventListener(
+        "am-erp:loss-checker-scan",
+        handleLossCheckerScan
+      );
+  }, []);
 
   async function startCameraScanner() {
     setErrorMsg(null);

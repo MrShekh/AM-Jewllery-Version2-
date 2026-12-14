@@ -57,6 +57,8 @@ export const AppShell: React.FC<{
   children: React.ReactNode;
 }> = ({ actor, children }) => {
   const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const router = useRouter();
   const [currentTab, setCurrentTab] = useState<string>("");
 
@@ -223,6 +225,17 @@ export const AppShell: React.FC<{
         if (matched) {
           e.preventDefault();
           e.stopPropagation();
+          if (pathnameRef.current === "/loss-checker") {
+            if (savedTarget && savedTarget.tagName.toLowerCase() !== "select") {
+              restoreElementValue(savedTarget, savedValue);
+            }
+            window.dispatchEvent(
+              new CustomEvent("am-erp:loss-checker-scan", {
+                detail: { query: scanned },
+              })
+            );
+            return;
+          }
           if (savedTarget && savedTarget.tagName.toLowerCase() !== "select") {
             restoreElementValue(savedTarget, savedValue);
             savedTarget.blur();
@@ -652,10 +665,24 @@ export const AppShell: React.FC<{
           latest.scannedAt >= mountedAtRef.current - 4000
         ) {
           sessionStorage.setItem("am_v2_last_qr_scan_id", latest.scanId);
+          setScannerModalOpen(false);
+          if (pathnameRef.current === "/loss-checker") {
+            setScanBanner(
+              `Added Bag #${latest.bagNumber} (${latest.orderName}) to QR Loss Checker`
+            );
+            window.dispatchEvent(
+              new CustomEvent("am-erp:loss-checker-scan", {
+                detail: { query: latest.bagNumber || latest.orderId },
+              })
+            );
+            setTimeout(() => {
+              if (active) setScanBanner(null);
+            }, 4000);
+            return;
+          }
           setScanBanner(
             `QR Scan Received: Opened Bag #${latest.bagNumber} (${latest.orderName}) for Process Entry`
           );
-          setScannerModalOpen(false);
           router.push(
             `/production-register?order=${encodeURIComponent(latest.orderId)}&scanned=${encodeURIComponent(latest.scanId)}`
           );
@@ -839,6 +866,22 @@ export const AppShell: React.FC<{
       target = decodeURIComponent(scanMatch[1]);
     } else if (orderParamMatch?.[1]) {
       target = decodeURIComponent(orderParamMatch[1]);
+    }
+
+    if (pathnameRef.current === "/loss-checker") {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        setCameraActive(false);
+      }
+      setManualBagOrQrInput("");
+      setScannerModalOpen(false);
+      window.dispatchEvent(
+        new CustomEvent("am-erp:loss-checker-scan", {
+          detail: { query: target },
+        })
+      );
+      return;
     }
 
     const res = await fetch("/api/qr-bridge", {

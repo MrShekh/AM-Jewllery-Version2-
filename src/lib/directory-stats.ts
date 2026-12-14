@@ -519,7 +519,11 @@ export async function getKarigarProfileWorkspace(
 
   const orderIds = new Set<string>();
   const activeOrderIds = new Set<string>();
+  const inProgressOrderIds = new Set<string>();
+  const pendingHandoffOrderIds = new Set<string>();
   let currentCustodyWeight = 0;
+  let inProgressCustodyWeight = 0;
+  let pendingHandoffCustodyWeight = 0;
 
   const lossByOrderProcess = new Map<string, { raw: number; fine: number }>();
   const karatMap = new Map<
@@ -584,6 +588,22 @@ export async function getKarigarProfileWorkspace(
     }
     const rawCust = Number(proc.custodyMetalWeight || 0);
     const folderCust = orderMatchesSelectedSheet ? rawCust : 0;
+    if (orderMatchesSelectedSheet && !isDelivered && proc.status === "IN_PROGRESS") {
+      inProgressOrderIds.add(proc.orderId);
+    }
+    if (
+      orderMatchesSelectedSheet &&
+      !isDelivered &&
+      proc.status === "PENDING" &&
+      folderCust > 0
+    ) {
+      pendingHandoffOrderIds.add(proc.orderId);
+    }
+    if (proc.status === "IN_PROGRESS") {
+      inProgressCustodyWeight += folderCust;
+    } else if (proc.status === "PENDING") {
+      pendingHandoffCustodyWeight += folderCust;
+    }
     currentCustodyWeight += folderCust;
     const movedCustodyNote =
       !orderMatchesSelectedSheet && rawCust > 0
@@ -650,9 +670,13 @@ export async function getKarigarProfileWorkspace(
     fineLossWeight: k.fineLoss.toFixed(3),
   }));
 
-  const karigarSummaryFromRecovery = recoveryWorkspace.karigarSummaries?.[0];
+  const karigarSummaryFromRecovery = recoveryWorkspace.karigarSummaries?.find(
+    (k) => k.karigarId === karigarId
+  );
   const overallKarigarSummary =
-    allRecoveryWorkspace?.karigarSummaries?.[0] ?? karigarSummaryFromRecovery;
+    allRecoveryWorkspace?.karigarSummaries?.find(
+      (k) => k.karigarId === karigarId
+    ) ?? karigarSummaryFromRecovery;
 
   return {
     sheets,
@@ -673,9 +697,13 @@ export async function getKarigarProfileWorkspace(
     summary: {
       totalOrders: orderIds.size,
       activeOrders: activeOrderIds.size,
+      inProgressOrders: inProgressOrderIds.size,
+      pendingHandoffOrders: pendingHandoffOrderIds.size,
       totalRawLossWeight: totalRawLoss.toFixed(3),
       totalFineLossWeight: totalFineLoss.toFixed(3),
       currentCustodyWeight: currentCustodyWeight.toFixed(3),
+      inProgressCustodyWeight: inProgressCustodyWeight.toFixed(3),
+      pendingHandoffCustodyWeight: pendingHandoffCustodyWeight.toFixed(3),
       overallCustodyWeight: (
         overallCustodyNum !== null ? overallCustodyNum : currentCustodyWeight
       ).toFixed(3),

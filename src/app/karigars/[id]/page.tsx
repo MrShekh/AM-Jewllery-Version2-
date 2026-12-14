@@ -22,9 +22,13 @@ interface KarigarProfileResponse {
   summary: {
     totalOrders: number;
     activeOrders: number;
+    inProgressOrders?: number;
+    pendingHandoffOrders?: number;
     totalRawLossWeight: string;
     totalFineLossWeight: string;
     currentCustodyWeight: string;
+    inProgressCustodyWeight?: string;
+    pendingHandoffCustodyWeight?: string;
     overallCustodyWeight?: string;
     pendingRecoverableFine: string;
     overallPendingRecoverableFine?: string;
@@ -70,14 +74,21 @@ interface KarigarProfileResponse {
       bagNumber: string;
       orderName: string;
       processType: ProcessType;
-      purityDisplay: string;
+      purityDisplay?: string;
+      touchPercent?: string;
       businessDate: string;
-      rawMetalLossWeight: string;
-      fineEquivalentLossWeight: string;
-      recoveredFineWeight: string;
-      writtenOffFineWeight: string;
-      makingDeductedFineWeight: string;
-      remainingPendingFineWeight: string;
+      rawMetalLossWeight?: string;
+      rawLossWeight?: string;
+      fineEquivalentLossWeight?: string;
+      originalFineLoss?: string;
+      recoveredFineWeight?: string;
+      recoveredFine?: string;
+      writtenOffFineWeight?: string;
+      writtenOffFine?: string;
+      makingDeductedFineWeight?: string;
+      makingAllowedFine?: string;
+      remainingPendingFineWeight?: string;
+      outstandingFine?: string;
       settlementStatus: string;
     }>;
     receipts: Array<{
@@ -104,6 +115,9 @@ export default function KarigarProfilePage() {
   const [actor, setActor] = useState<AppShellUser | null>(() => getCachedActor());
   const [profile, setProfile] = useState<KarigarProfileResponse | null>(null);
   const [sheetFilter, setSheetFilter] = useState<string>("ALL");
+  const [orderViewTab, setOrderViewTab] = useState<"ACTIVE" | "PENDING" | "COMPLETED">("ACTIVE");
+  const [orderSearch, setOrderSearch] = useState<string>("");
+  const [showAllRecoveryRows, setShowAllRecoveryRows] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -266,6 +280,21 @@ export default function KarigarProfilePage() {
                   Number(profile.summary.writtenOffFineWeight || 0) +
                   Number(profile.summary.makingDeductedFineWeight || 0)
               );
+              const inProgressOrdersCount =
+                profile.summary.inProgressOrders ?? profile.summary.activeOrders;
+              const pendingHandoffCount =
+                profile.summary.pendingHandoffOrders ?? 0;
+              const inProgressCust = Number(
+                profile.summary.inProgressCustodyWeight ??
+                  profile.summary.currentCustodyWeight ??
+                  0
+              );
+              const pendingHandoffCust = Number(
+                profile.summary.pendingHandoffCustodyWeight ?? 0
+              );
+              const advFineNum = Number(
+                profile.summary.unallocatedAdvanceFine || 0
+              );
               return (
                 <div className="space-y-2.5">
                   <div
@@ -275,55 +304,73 @@ export default function KarigarProfilePage() {
                   >
                     <div className="bg-white border border-slate-200 rounded-xs p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                        1. Orders Worked
+                        1. Active Orders (Going On)
                       </div>
                       <div className="mt-1 text-xl font-bold font-mono text-slate-900">
-                        {profile.summary.totalOrders}
+                        {inProgressOrdersCount}
                       </div>
                       <div className="text-[11px] text-blue-700 font-medium mt-0.5">
-                        {profile.summary.activeOrders} active in-hand right now
+                        Worked in folder: {profile.summary.totalOrders}
+                        {pendingHandoffCount > 0
+                          ? ` • +${pendingHandoffCount} waiting next stage`
+                          : ""}
                       </div>
                     </div>
 
                     <div className="bg-white border border-slate-200 rounded-xs p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                        2. Gold In Hand (This Karigar)
+                        2. Gold In Hand ({profile.karigar.name})
                       </div>
                       <div className="mt-1 text-xl font-bold font-mono text-slate-900">
-                        {fmt3(profile.summary.currentCustodyWeight)} g
+                        {fmt3(inProgressCust)} g
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {sheetFilter === "ALL"
-                          ? `Unreturned gold currently with ${profile.karigar.name} (All Folders)`
-                          : `In selected folder • Total with ${profile.karigar.name} (All Folders): ${fmt3(
+                      <div className="text-[11px] text-slate-500 mt-0.5 space-y-0.5">
+                        {pendingHandoffCust > 0 ? (
+                          <div>
+                            In-Hand: {fmt3(inProgressCust)}g • Waiting Handoff:{" "}
+                            {fmt3(pendingHandoffCust)}g (Total:{" "}
+                            {fmt3(profile.summary.currentCustodyWeight)}g)
+                          </div>
+                        ) : (
+                          <div>
+                            Unreturned active gold with {profile.karigar.name}
+                          </div>
+                        )}
+                        {sheetFilter !== "ALL" && (
+                          <div className="text-slate-600 font-medium">
+                            All Folders Total:{" "}
+                            {fmt3(
                               profile.summary.overallCustodyWeight ??
                                 profile.summary.currentCustodyWeight
-                            )} g`}
+                            )}{" "}
+                            g
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     <div className="bg-white border border-rose-200 bg-rose-50/30 rounded-xs p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-rose-800">
-                        3. Total Order Loss
+                        3. Total Loss ({profile.karigar.name})
                       </div>
                       <div className="mt-1 text-xl font-bold font-mono text-rose-700">
                         {fmt3(profile.summary.totalRawLossWeight)} g{" "}
                         <span className="text-xs font-normal text-slate-500">raw</span>
                       </div>
                       <div className="text-[11px] text-slate-600 font-mono mt-0.5">
-                        Pure Fine eq: <strong>{fmt3(profile.summary.totalFineLossWeight)} g</strong>
+                        Pure Fine: <strong>{fmt3(profile.summary.totalFineLossWeight)} g</strong>
                       </div>
                     </div>
 
                     <div className="bg-white border border-emerald-200 bg-emerald-50/30 rounded-xs p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800">
-                        4. Settled / Recovered (Fine)
+                        4. Recovered / Adjusted (Fine)
                       </div>
                       <div className="mt-1 text-xl font-bold font-mono text-emerald-700">
                         {totalSettledFine} g
                       </div>
                       <div className="text-[10px] text-slate-600 font-mono mt-0.5">
-                        Gold Rec: {fmt3(profile.summary.recoveredFineWeight)}g • Write-off:{" "}
+                        Gold Rec: {fmt3(profile.summary.recoveredFineWeight)}g • Lock-Fitting Credit:{" "}
                         {fmt3(profile.summary.writtenOffFineWeight)}g • Making:{" "}
                         {fmt3(profile.summary.makingDeductedFineWeight)}g
                       </div>
@@ -331,13 +378,19 @@ export default function KarigarProfilePage() {
 
                     <div className="bg-white border border-amber-300 bg-amber-50/40 rounded-xs p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
-                        5. Balance to Recover (Fine)
+                        5. Net Fine To Recover
                       </div>
                       <div className="mt-1 text-xl font-bold font-mono text-amber-700">
                         {fmt3(profile.summary.pendingRecoverableFine)} g
                       </div>
                       <div className="text-[11px] text-slate-600 font-mono mt-0.5">
-                        Still owed by karigar (Adv: {fmt3(profile.summary.unallocatedAdvanceFine)} g)
+                        Still due from {profile.karigar.name}
+                        {advFineNum > 0 ? ` • Adv: ${fmt3(advFineNum)}g` : ""}
+                        {sheetFilter !== "ALL" &&
+                          profile.summary.overallPendingRecoverableFine &&
+                          ` • All Folders Due: ${fmt3(
+                            profile.summary.overallPendingRecoverableFine
+                          )}g`}
                       </div>
                     </div>
 
@@ -358,11 +411,11 @@ export default function KarigarProfilePage() {
 
                   <div className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xs text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      <strong>How Loss Balance Works:</strong> Total Fine Loss (
+                      <strong>How {profile.karigar.name}&apos;s Balance Works:</strong> Total Fine Loss (
                       <span className="font-mono text-rose-700">
                         {fmt3(profile.summary.totalFineLossWeight)} g
                       </span>
-                      ) − Settled / Write-off (
+                      ) − Gold Recovered &amp; Lock-Fitting Credit (
                       <span className="font-mono text-emerald-700">
                         {totalSettledFine} g
                       </span>
@@ -429,112 +482,213 @@ export default function KarigarProfilePage() {
               </div>
             </div>
 
-            {/* Orders & Process Work History */}
-            <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2">
-                Orders &amp; Process History ({profile.orders.length})
-              </h2>
-              <div className="overflow-x-auto border border-slate-200 rounded-xs">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                      <th className="p-2 text-left font-semibold">Bag #</th>
-                      <th className="p-2 text-left font-semibold">Order Name</th>
-                      <th className="p-2 text-left font-semibold">Customer</th>
-                      <th className="p-2 text-left font-semibold">Karat</th>
-                      <th className="p-2 text-left font-semibold">Process</th>
-                      <th className="p-2 text-left font-semibold">Status</th>
-                      <th className="p-2 text-right font-semibold">Custody (g)</th>
-                      <th className="p-2 text-right font-semibold">AD Pcs</th>
-                      <th className="p-2 text-right font-semibold">KL Pcs</th>
-                      <th className="p-2 text-right font-semibold">Loss (g)</th>
-                      <th className="p-2 text-right font-semibold">Fine Loss (g)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {profile.orders.length === 0 ? (
-                      <tr>
-                        <td colSpan={11} className="p-4 text-center text-slate-500">
-                          No orders assigned to this karigar yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      profile.orders.map((o) => (
-                        <tr
-                          key={o.orderProcessId}
-                          className="border-b border-slate-100 hover:bg-slate-50"
+            {/* Orders & Process Work History — Defaults to Active / Going On Only */}
+            {(() => {
+              const activeList = profile.orders.filter(
+                (o) => o.processStatus === "IN_PROGRESS"
+              );
+              const pendingList = profile.orders.filter(
+                (o) => o.processStatus === "PENDING"
+              );
+              const closedList = profile.orders.filter(
+                (o) => o.processStatus === "CLOSED"
+              );
+              const baseList =
+                orderViewTab === "ACTIVE"
+                  ? activeList
+                  : orderViewTab === "PENDING"
+                  ? pendingList
+                  : closedList;
+              const q = orderSearch.trim().toLowerCase();
+              const visibleOrders = q
+                ? baseList.filter(
+                    (o) =>
+                      o.bagNumber.toLowerCase().includes(q) ||
+                      o.orderName.toLowerCase().includes(q) ||
+                      o.customerName.toLowerCase().includes(q) ||
+                      o.purityLabel.toLowerCase().includes(q) ||
+                      PROCESS_DISPLAY_LABELS[o.processType].toLowerCase().includes(q)
+                  )
+                : baseList;
+              const tabAdTotal = visibleOrders.reduce((s, o) => s + o.adPieces, 0);
+              const tabKlTotal = visibleOrders.reduce((s, o) => s + o.klPieces, 0);
+
+              return (
+                <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Karigar Work &amp; Orders
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setOrderViewTab("ACTIVE")}
+                          className={`px-2.5 py-1 rounded-xs font-semibold border cursor-pointer ${
+                            orderViewTab === "ACTIVE"
+                              ? "bg-blue-700 text-white border-blue-700"
+                              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                          }`}
                         >
-                          <td className="p-2 font-mono font-bold text-blue-800">
-                            <Link
-                              href={`/production-register?order=${o.orderId}`}
-                              className="hover:underline"
-                            >
-                              #{o.bagNumber}
-                            </Link>
-                          </td>
-                          <td className="p-2 font-semibold text-slate-900">
-                            {o.orderName}
-                          </td>
-                          <td className="p-2 text-slate-700">
-                            <Link
-                              href={`/customers/${o.customerId}`}
-                              className="text-blue-700 hover:underline"
-                            >
-                              {o.customerName}
-                            </Link>
-                          </td>
-                          <td className="p-2 text-slate-700">{o.purityLabel}</td>
-                          <td className="p-2 font-medium text-slate-800">
-                            {PROCESS_DISPLAY_LABELS[o.processType]}
-                          </td>
-                          <td className="p-2">
-                            <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 border border-slate-300 rounded-xs">
-                              {o.processStatus}
-                            </span>
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-700">
-                            <div>{o.custodyWeight}</div>
-                            {o.movedCustodyNote && (
-                              <div className="text-[10px] font-sans text-blue-700 bg-blue-50 border border-blue-200 rounded-xs px-1 py-0 mt-0.5 inline-block">
-                                {o.movedCustodyNote}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-2 text-right font-mono text-blue-800">
-                            {o.adPieces > 0 ? o.adPieces : "—"}
-                          </td>
-                          <td className="p-2 text-right font-mono text-purple-800">
-                            {o.klPieces > 0 ? o.klPieces : "—"}
-                          </td>
-                          <td className="p-2 text-right font-mono text-rose-700">
-                            {o.rawLossWeight}
-                          </td>
-                          <td className="p-2 text-right font-mono font-semibold text-amber-800">
-                            {o.fineLossWeight}
-                          </td>
+                          Active / Going On ({activeList.length})
+                        </button>
+                        {pendingList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setOrderViewTab("PENDING")}
+                            className={`px-2.5 py-1 rounded-xs font-semibold border cursor-pointer ${
+                              orderViewTab === "PENDING"
+                                ? "bg-amber-600 text-white border-amber-600"
+                                : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                            }`}
+                          >
+                            Waiting Next Stage ({pendingList.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setOrderViewTab("COMPLETED")}
+                          className={`px-2.5 py-1 rounded-xs font-semibold border cursor-pointer ${
+                            orderViewTab === "COMPLETED"
+                              ? "bg-slate-800 text-white border-slate-800"
+                              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                          }`}
+                        >
+                          Completed History ({closedList.length})
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="Search Bag #, order, customer..."
+                      className="px-2.5 py-1 text-xs border border-slate-300 rounded-xs bg-white min-w-[210px]"
+                    />
+                  </div>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xs">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                          <th className="p-2 text-left font-semibold">Bag #</th>
+                          <th className="p-2 text-left font-semibold">Order Name</th>
+                          <th className="p-2 text-left font-semibold">Customer</th>
+                          <th className="p-2 text-left font-semibold">Karat</th>
+                          <th className="p-2 text-left font-semibold">Process</th>
+                          <th className="p-2 text-left font-semibold">Status</th>
+                          <th className="p-2 text-right font-semibold">Custody (g)</th>
+                          <th className="p-2 text-right font-semibold">AD Pcs</th>
+                          <th className="p-2 text-right font-semibold">KL Pcs</th>
+                          <th className="p-2 text-right font-semibold">Loss (g)</th>
+                          <th className="p-2 text-right font-semibold">Fine Loss (g)</th>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                  {profile.orders.length > 0 && (
-                    <tfoot>
-                      <tr className="bg-slate-100 border-t border-slate-300 font-bold text-xs">
-                        <td colSpan={7} className="p-2 text-right text-slate-700">
-                          Total Setting Pieces:
-                        </td>
-                        <td className="p-2 text-right font-mono text-blue-800">
-                          {profile.summary.totalAdPieces}
-                        </td>
-                        <td className="p-2 text-right font-mono text-purple-800">
-                          {profile.summary.totalKlPieces}
-                        </td>
-                        <td colSpan={2} />
-                      </tr>
-                    </tfoot>
-                  )}
-                </table>
-              </div>
-            </div>
+                      </thead>
+                      <tbody>
+                        {visibleOrders.length === 0 ? (
+                          <tr>
+                            <td colSpan={11} className="p-4 text-center text-slate-500">
+                              {q
+                                ? `No orders matching "${orderSearch}" in this tab.`
+                                : orderViewTab === "ACTIVE"
+                                ? `No active orders currently running with ${profile.karigar.name}${
+                                    sheetFilter !== "ALL" ? " in this folder" : ""
+                                  }.`
+                                : orderViewTab === "PENDING"
+                                ? `No bags waiting for next stage under ${profile.karigar.name}.`
+                                : `No completed order processes found for ${profile.karigar.name}.`}
+                            </td>
+                          </tr>
+                        ) : (
+                          visibleOrders.map((o) => (
+                            <tr
+                              key={o.orderProcessId}
+                              className="border-b border-slate-100 hover:bg-slate-50"
+                            >
+                              <td className="p-2 font-mono font-bold text-blue-800">
+                                <Link
+                                  href={`/production-register?order=${o.orderId}`}
+                                  className="hover:underline"
+                                >
+                                  #{o.bagNumber}
+                                </Link>
+                              </td>
+                              <td className="p-2 font-semibold text-slate-900">
+                                {o.orderName}
+                              </td>
+                              <td className="p-2 text-slate-700">
+                                <Link
+                                  href={`/customers/${o.customerId}`}
+                                  className="text-blue-700 hover:underline"
+                                >
+                                  {o.customerName}
+                                </Link>
+                              </td>
+                              <td className="p-2 text-slate-700">{o.purityLabel}</td>
+                              <td className="p-2 font-medium text-slate-800">
+                                {PROCESS_DISPLAY_LABELS[o.processType]}
+                              </td>
+                              <td className="p-2">
+                                <span
+                                  className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded-xs ${
+                                    o.processStatus === "IN_PROGRESS"
+                                      ? "bg-blue-50 text-blue-800 border-blue-200"
+                                      : o.processStatus === "PENDING"
+                                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                                      : "bg-slate-100 text-slate-700 border-slate-300"
+                                  }`}
+                                >
+                                  {o.processStatus === "IN_PROGRESS"
+                                    ? "GOING ON"
+                                    : o.processStatus === "PENDING"
+                                    ? "WAITING NEXT STAGE"
+                                    : "COMPLETED"}
+                                </span>
+                              </td>
+                              <td className="p-2 text-right font-mono text-slate-700">
+                                <div>{o.custodyWeight}</div>
+                                {o.movedCustodyNote && (
+                                  <div className="text-[10px] font-sans text-blue-700 bg-blue-50 border border-blue-200 rounded-xs px-1 py-0 mt-0.5 inline-block">
+                                    {o.movedCustodyNote}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="p-2 text-right font-mono text-blue-800">
+                                {o.adPieces > 0 ? o.adPieces : "—"}
+                              </td>
+                              <td className="p-2 text-right font-mono text-purple-800">
+                                {o.klPieces > 0 ? o.klPieces : "—"}
+                              </td>
+                              <td className="p-2 text-right font-mono text-rose-700">
+                                {o.rawLossWeight}
+                              </td>
+                              <td className="p-2 text-right font-mono font-semibold text-amber-800">
+                                {o.fineLossWeight}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      {visibleOrders.length > 0 && (
+                        <tfoot>
+                          <tr className="bg-slate-100 border-t border-slate-300 font-bold text-xs">
+                            <td colSpan={7} className="p-2 text-right text-slate-700">
+                              Shown Setting Pieces:
+                            </td>
+                            <td className="p-2 text-right font-mono text-blue-800">
+                              {tabAdTotal}
+                            </td>
+                            <td className="p-2 text-right font-mono text-purple-800">
+                              {tabKlTotal}
+                            </td>
+                            <td colSpan={2} />
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Recovery & Loss Settlement Ledger */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -569,39 +723,75 @@ export default function KarigarProfilePage() {
                           </td>
                         </tr>
                       ) : (
-                        profile.recovery.eligibleLosses.map((l) => (
-                          <tr
-                            key={l.id}
-                            className="border-b border-slate-100 hover:bg-slate-50"
-                          >
-                            <td className="p-2">
-                              <div className="font-mono font-bold text-slate-900">
-                                #{l.bagNumber} • {l.orderName}
-                              </div>
-                              <div className="text-[10px] text-slate-500">
-                                {PROCESS_DISPLAY_LABELS[l.processType]} ({l.purityDisplay})
-                              </div>
-                            </td>
-                            <td className="p-2 text-right font-mono">
-                              {l.fineEquivalentLossWeight} g
-                            </td>
-                            <td className="p-2 text-right font-mono text-emerald-700">
-                              {l.recoveredFineWeight} g
-                            </td>
-                            <td className="p-2 text-right font-mono font-semibold text-amber-800">
-                              {l.remainingPendingFineWeight} g
-                            </td>
-                            <td className="p-2">
-                              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 border border-slate-300 rounded-xs">
-                                {l.settlementStatus}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
+                        (showAllRecoveryRows
+                          ? profile.recovery.eligibleLosses
+                          : profile.recovery.eligibleLosses.slice(0, 50)
+                        ).map((l) => {
+                          const fineLoss =
+                            l.originalFineLoss ?? l.fineEquivalentLossWeight ?? "0";
+                          const recFine =
+                            l.recoveredFine ?? l.recoveredFineWeight ?? "0";
+                          const woFine = Number(
+                            l.writtenOffFine ?? l.writtenOffFineWeight ?? 0
+                          );
+                          const settledTotal = Number(recFine) + woFine;
+                          const pendingFine =
+                            l.outstandingFine ?? l.remainingPendingFineWeight ?? "0";
+                          const touchLabel =
+                            l.purityDisplay ||
+                            (l.touchPercent ? `${l.touchPercent}%` : "-");
+                          return (
+                            <tr
+                              key={l.id}
+                              className="border-b border-slate-100 hover:bg-slate-50"
+                            >
+                              <td className="p-2">
+                                <div className="font-mono font-bold text-slate-900">
+                                  #{l.bagNumber} • {l.orderName}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {PROCESS_DISPLAY_LABELS[l.processType]} ({touchLabel})
+                                </div>
+                              </td>
+                              <td className="p-2 text-right font-mono">
+                                {Number(fineLoss).toFixed(3)} g
+                              </td>
+                              <td className="p-2 text-right font-mono text-emerald-700">
+                                {settledTotal.toFixed(3)} g
+                                {woFine > 0 ? (
+                                  <div className="text-[9px] text-slate-500">
+                                    (Credit: {woFine.toFixed(3)}g)
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="p-2 text-right font-mono font-semibold text-amber-800">
+                                {Number(pendingFine).toFixed(3)} g
+                              </td>
+                              <td className="p-2">
+                                <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 border border-slate-300 rounded-xs">
+                                  {l.settlementStatus}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
                 </div>
+                {profile.recovery.eligibleLosses.length > 50 && (
+                  <div className="flex justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRecoveryRows((v) => !v)}
+                      className="px-3 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xs cursor-pointer"
+                    >
+                      {showAllRecoveryRows
+                        ? "Show first 50 rows"
+                        : `Show all ${profile.recovery.eligibleLosses.length} rows`}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
