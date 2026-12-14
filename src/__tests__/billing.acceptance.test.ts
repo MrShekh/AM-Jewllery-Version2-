@@ -440,4 +440,171 @@ describe("Billing & Customer Settlement Acceptance Suite (A-G)", () => {
     expect(rowB?.deliveryStatus).toBe("DELIVERED");
     expect(rowB?.eligibility).toBe("INELIGIBLE");
   });
+
+  it("H. Optional Admin Karat Stock deduction for extra bill weight (unchecked, checked, edit delta, cancel rollback, insufficient stock)", async () => {
+    const { repo, service, admin } = createTestEnv();
+    const p92 = await service.configurePurity(admin, {
+      code: "22K_92",
+      karatLabel: "22KT",
+      touchPercent: "92.0000",
+      displayLabel: "22K (92%)",
+    });
+    await service.postOpeningBalance(admin, {
+      purityId: p92.id,
+      physicalWeight: "20.000",
+      reason: "Opening",
+      idempotencyKey: "extra_open_92",
+    });
+    const karigar = await service.createKarigar(admin, {
+      name: "Karigar Extra",
+      capabilities: ["FILING"],
+    });
+    const customer = await service.createCustomer(admin, { name: "Extra Stock Customer" });
+
+    const getAdmin92Phys = async () => {
+      const accts = await repo.runReadOnly((tx) => tx.listStockAccounts("org_1"));
+      const pool = accts.find(
+        (a) => a.accountType === "ADMIN_KARAT_POOL" && a.purityId === p92.id
+      );
+      return Number(pool?.cachedPhysicalBalance.toFixed(3) ?? "0");
+    };
+
+    // Create 2 completed 5.000g orders -> Admin 22K balance becomes 10.000g
+    const make5gOrder = async (bag: string) => {
+      const { order } = await service.createOrder(admin, {
+        bagNumber: bag,
+        orderName: `Ring ${bag}`,
+        customerId: customer.id,
+        purityId: p92.id,
+        selectedProcesses: ["FILING"],
+      });
+      await service.postProcessEntry(admin, {
+        orderId: order.id,
+        processType: "FILING",
+        karigarId: karigar.id,
+        grossInWeight: "5.000",
+        grossOutWeight: "5.000",
+        closeProcess: true,
+        idempotencyKey: `fil_${bag}`,
+      });
+      await service.completeOrder(admin, {
+        orderId: order.id,
+        idempotencyKey: `comp_${bag}`,
+      });
+      return order;
+    };
+
+    const ord1 = await make5gOrder("EX-1");
+    const ord2 = await make5gOrder("EX-2");
+    expect(await getAdmin92Phys()).toBe(10);
+
+    // 1) Checkbox UNCHECKED on +0.500g override -> Admin 22K Stock untouched (still 10.000g)
+    const billUnchecked = await service.postBillAndDeliver(admin, {
+      customerId: customer.id,
+      lines: [
+        {
+          orderId: ord1.id,
+          billingBasis: "MANUAL",
+          manualChargeableWeight: "5.500",
+          customGrossWeight: "5.500",
+          customNetWeight: "5.500",
+          makingPercentagePoints: "4",
+          deductExtraFromAdminStock: false,
+          extraAdminStockWeight: "0.500",
+        },
+      ],
+      idempotencyKey: "bill_unchecked",
+    });
+    expect(await getAdmin92Phys()).toBe(10);
+    expect(billUnchecked.bill.deliveredFineMetal.toFixed(3)).toBe("4.600"); // 5.000 * 92%
+
+    // 2) Checkbox CHECKED on +0.500g override -> Admin 22K Stock drops 10.000 -> 9.500g
+    const billChecked = await service.postBillAndDeliver(admin, {
+      customerId: customer.id,
+      lines: [
+        {
+          orderId: ord2.id,
+          billingBasis: "MANUAL",
+          manualChargeableWeight: "5.500",
+          customGrossWeight: "5.500",
+          customNetWeight: "5.500",
+          makingPercentagePoints: "4",
+          deductExtraFromAdminStock: true,
+          extraAdminStockWeight: "0.500",
+        },
+      ],
+      idempotencyKey: "bill_checked",
+    });
+    expect(await getAdmin92Phys()).toBe(9.5);
+    expect(billChecked.bill.deliveredFineMetal.toFixed(3)).toBe("5.060"); // (5.000 + 0.500) * 92%
+    expect(billChecked.bill.previewHtml || "").not.toContain("Extra Admin Stock");
+
+    // 3) Re-editing same bill with SAME 0.500g deduction -> ZERO double deduction (stays 9.500g)
+    await service.editPostedBill(admin, {
+      billId: billChecked.bill.id,
+      lines: [
+        {
+          orderId: ord2.id,
+          billingBasis: "MANUAL",
+          manualChargeableWeight: "5.500",
+          customGrossWeight: "5.500",
+          customNetWeight: "5.500",
+          makingPercentagePoints: "4",
+          deductExtraFromAdminStock: true,
+          extraAdminStockWeight: "0.500",
+        },
+      ],
+    });
+    expect(await getAdmin92Phys()).toBe(9.5);
+
+    // 4) Edit to increase extra from 0.500g -> 0.800g -> deducts ONLY +0.300g (9.500 -> 9.200g)
+    const editedMore = await service.editPostedBill(admin, {
+      billId: billChecked.bill.id,
+      lines: [
+        {
+          orderId: ord2.id,
+          billingBasis: "MANUAL",
+          manualChargeableWeight: "5.800",
+          customGrossWeight: "5.800",
+          customNetWeight: "5.800",
+          makingPercentagePoints: "4",
+          deductExtraFromAdminStock: true,
+          extraAdminStockWeight: "0.800",
+        },
+      ],
+    });
+    expect(await getAdmin92Phys()).toBe(9.2);
+    expect(editedMore.bill.deliveredFineMetal.toFixed(3)).toBe("5.336"); // 5.800 * 92%
+
+    // 5) Insufficient stock guard on edit (trying +10.500g extra -> delta 9.700g > 9.200g left)
+    await expect(
+      service.editPostedBill(admin, {
+        billId: billChecked.bill.id,
+        lines: [
+          {
+            orderId: ord2.id,
+            billingBasis: "MANUAL",
+            manualChargeableWeight: "15.500",
+            customGrossWeight: "15.500",
+            customNetWeight: "15.500",
+            makingPercentagePoints: "4",
+            deductExtraFromAdminStock: true,
+            extraAdminStockWeight: "10.500",
+          },
+        ],
+      })
+    ).rejects.toThrow(ConflictError);
+    expect(await getAdmin92Phys()).toBe(9.2);
+
+    // 6) Cancelling bill returns the 0.800g extra weight cleanly back to Admin Stock (9.200 -> 10.000g)
+    await service.cancelPostedBill(admin, {
+      billId: billChecked.bill.id,
+      reason: "Test rollback",
+    });
+    expect(await getAdmin92Phys()).toBe(10);
+
+    // 7) Daily reconciliation stays 100% zero-discrepancy
+    const recon = await service.getDailyReconciliation(admin);
+    expect(recon.totals.discrepancyFine).toBe("0.000");
+  });
 });

@@ -17,6 +17,7 @@ import {
   computeOrderLineAmounts,
   getDefaultTemplateConfig,
   ParsedBillTemplate,
+  parseExtraAdminStockWeight,
   parseTemplateEntity,
   renderBillSnapshotHtml,
   roundRupees,
@@ -8456,6 +8457,8 @@ export class ErpDomainService {
       repairInWeight?: DecimalInput;
       repairOutWeight?: DecimalInput;
       repairMakingFine?: DecimalInput;
+      deductExtraFromAdminStock?: boolean;
+      extraAdminStockWeight?: DecimalInput;
     }>,
     excludeBillId?: string
   ): Promise<{
@@ -8465,6 +8468,12 @@ export class ErpDomainService {
     deliveredFineMetal: Decimal;
     commercialMakingFine: Decimal;
     ordersToDeliver: Array<{ order: OrderEntity; netWeight: Decimal; fineWeight: Decimal }>;
+    extraAdminStockDeductions: Array<{
+      order: OrderEntity;
+      purityId: string;
+      extraWeight: Decimal;
+      extraFine: Decimal;
+    }>;
   }> {
     if (!inputLines || inputLines.length === 0) {
       throw new ValidationError("At least one bill line is required");
@@ -8491,6 +8500,12 @@ export class ErpDomainService {
       order: OrderEntity;
       netWeight: Decimal;
       fineWeight: Decimal;
+    }> = [];
+    const extraAdminStockDeductions: Array<{
+      order: OrderEntity;
+      purityId: string;
+      extraWeight: Decimal;
+      extraFine: Decimal;
     }> = [];
 
     let totalFineGold = ZERO;
@@ -8613,6 +8628,46 @@ export class ErpDomainService {
             ? calc.chargeableWeight
             : grossWeight;
 
+        const cleanedAdjustmentReason = (inp.adjustmentReason || "")
+          .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+          .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
+          .trim();
+        let finalAdjustmentReason = cleanedAdjustmentReason;
+
+        if (inp.deductExtraFromAdminStock) {
+          const requestedExtra =
+            inp.extraAdminStockWeight !== undefined
+              ? roundInternal(inp.extraAdminStockWeight)
+              : ZERO;
+          if (requestedExtra.lt(ZERO)) {
+            throw new ValidationError(
+              `Extra Admin Stock deduction weight cannot be negative for Bag #${order.bagNumber}`
+            );
+          }
+          if (requestedExtra.gt(calc.chargeableWeight)) {
+            throw new ValidationError(
+              `Extra Admin Stock deduction (${requestedExtra.toFixed(
+                3
+              )}g) cannot exceed chargeable weight (${calc.chargeableWeight.toFixed(
+                3
+              )}g) for Bag #${order.bagNumber}`
+            );
+          }
+          if (requestedExtra.gt(ZERO)) {
+            const extraFine = calculateFineEquivalent(requestedExtra, touch);
+            extraAdminStockDeductions.push({
+              order,
+              purityId: order.purityId,
+              extraWeight: requestedExtra,
+              extraFine,
+            });
+            const extraTag = `Extra Admin Stock: -${requestedExtra.toFixed(3)}g`;
+            finalAdjustmentReason = finalAdjustmentReason
+              ? `${finalAdjustmentReason} | ${extraTag}`
+              : extraTag;
+          }
+        }
+
         builtLines.push({
           id: newId("bline"),
           customerBillId: billId,
@@ -8642,7 +8697,7 @@ export class ErpDomainService {
           makingCharges: calc.makingCharges,
           stoneChargeRupees: calc.stoneChargeRupees,
           rupeeDiscount: calc.rupeeDiscount,
-          adjustmentReason: inp.adjustmentReason?.trim() || null,
+          adjustmentReason: finalAdjustmentReason || null,
         });
 
         ordersToDeliver.push({
@@ -8800,6 +8855,7 @@ export class ErpDomainService {
       deliveredFineMetal,
       commercialMakingFine,
       ordersToDeliver,
+      extraAdminStockDeductions,
     };
   }
 
@@ -8953,6 +9009,8 @@ export class ErpDomainService {
         stoneWeight?: DecimalInput;
         adWeight?: DecimalInput;
         netWeight?: DecimalInput;
+        deductExtraFromAdminStock?: boolean;
+        extraAdminStockWeight?: DecimalInput;
       }>;
     }
   ): Promise<{ bill: CustomerBillEntity; lines: CustomerBillLineEntity[] }> {
@@ -9117,6 +9175,8 @@ export class ErpDomainService {
         stoneWeight?: DecimalInput;
         adWeight?: DecimalInput;
         netWeight?: DecimalInput;
+        deductExtraFromAdminStock?: boolean;
+        extraAdminStockWeight?: DecimalInput;
       }>;
       idempotencyKey: string;
     }
@@ -9328,6 +9388,87 @@ export class ErpDomainService {
         }
       }
 
+      let extraAdminDeliveredFine = ZERO;
+      if (
+        billType === "ORDER_DELIVERY" &&
+        built.extraAdminStockDeductions.length > 0
+      ) {
+        const extraByPurity = new Map<
+          string,
+          { extraWeight: Decimal; extraFine: Decimal; bagNumbers: string[] }
+        >();
+        for (const item of built.extraAdminStockDeductions) {
+          if (item.extraWeight.lte(ZERO)) continue;
+          const cur = extraByPurity.get(item.purityId) ?? {
+            extraWeight: ZERO,
+            extraFine: ZERO,
+            bagNumbers: [],
+          };
+          cur.extraWeight = roundInternal(cur.extraWeight.add(item.extraWeight));
+          cur.extraFine = roundInternal(cur.extraFine.add(item.extraFine));
+          cur.bagNumbers.push(`#${item.order.bagNumber}`);
+          extraByPurity.set(item.purityId, cur);
+        }
+
+        for (const [purityId, grp] of extraByPurity.entries()) {
+          if (grp.extraWeight.lte(ZERO) || grp.extraFine.lte(ZERO)) continue;
+          const purity = await tx.getPurityById(
+            validActor.organizationId,
+            purityId
+          );
+          if (!purity) {
+            throw new NotFoundError(`Purity ${purityId} not found`);
+          }
+          const adminPoolAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `ADMIN_POOL_${purity.code}`,
+            `Admin Pool - ${purity.displayLabel}`,
+            "ADMIN_KARAT_POOL",
+            purity.id,
+            null
+          );
+          if (adminPoolAcct.cachedPhysicalBalance.lt(grp.extraWeight)) {
+            throw new ConflictError(
+              `Insufficient Admin Stock in ${purity.displayLabel} for extra bill weight: available ${adminPoolAcct.cachedPhysicalBalance.toFixed(
+                3
+              )}g, required ${grp.extraWeight.toFixed(3)}g`
+            );
+          }
+          const deliveredAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `CUSTOMER_DELIVERED_${purity.code}`,
+            `Delivered to Customers - ${purity.displayLabel}`,
+            "CUSTOMER_DELIVERED",
+            purity.id,
+            null
+          );
+          const jtx = await this.postBalancedJournalEntry(tx, {
+            organizationId: validActor.organizationId,
+            actorId: validActor.userId,
+            transactionType: "BILL_POST_AND_DELIVER",
+            businessDate: billDate,
+            purity,
+            physicalWeight: grp.extraWeight,
+            fineEquivalentWeight: grp.extraFine,
+            sourceAccount: adminPoolAcct,
+            destinationAccount: deliveredAcct,
+            sourceReference: billNumber,
+            reason: `Bill ${billNumber} extra weight (${grp.extraWeight.toFixed(
+              3
+            )}g) from Admin ${purity.displayLabel} Stock to ${customer.name} (${grp.bagNumbers.join(
+              ", "
+            )})`,
+            idempotencyKey: `bill_extra_del_${input.idempotencyKey}_${purity.id}`,
+          });
+          if (!firstJournalTxId) firstJournalTxId = jtx.id;
+          extraAdminDeliveredFine = roundInternal(
+            extraAdminDeliveredFine.add(grp.extraFine)
+          );
+        }
+      }
+
       let directDeliveredFine = ZERO;
       if (billType === "MANUAL_COMMERCIAL") {
         const directLinesWithMetal = built.lines.filter(
@@ -9425,7 +9566,9 @@ export class ErpDomainService {
       }
 
       const finalDeliveredFine = roundInternal(
-        built.deliveredFineMetal.add(directDeliveredFine)
+        built.deliveredFineMetal
+          .add(directDeliveredFine)
+          .add(extraAdminDeliveredFine)
       );
       const finalCommercialMakingFine = roundInternal(
         built.totalFineGold.sub(finalDeliveredFine)
@@ -11789,6 +11932,69 @@ export class ErpDomainService {
         }
       }
 
+      if (bill.billType === "ORDER_DELIVERY") {
+        const extraByPurity = new Map<
+          string,
+          { weight: Decimal; fine: Decimal }
+        >();
+        for (const line of lines) {
+          if (line.lineType !== "ORDER_LINE" || !line.purityId) continue;
+          const parsedExtra = parseExtraAdminStockWeight(line.adjustmentReason);
+          if (parsedExtra <= 0) continue;
+          const exWt = roundInternal(parsedExtra);
+          const exFine = calculateFineEquivalent(exWt, line.touchSnapshot);
+          const cur = extraByPurity.get(line.purityId) ?? {
+            weight: ZERO,
+            fine: ZERO,
+          };
+          cur.weight = roundInternal(cur.weight.add(exWt));
+          cur.fine = roundInternal(cur.fine.add(exFine));
+          extraByPurity.set(line.purityId, cur);
+        }
+        for (const [purityId, grp] of extraByPurity.entries()) {
+          if (grp.weight.lte(ZERO) || grp.fine.lte(ZERO)) continue;
+          const purity = await tx.getPurityById(
+            validActor.organizationId,
+            purityId
+          );
+          if (!purity) continue;
+          const adminPoolAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `ADMIN_POOL_${purity.code}`,
+            `Admin Pool - ${purity.displayLabel}`,
+            "ADMIN_KARAT_POOL",
+            purity.id,
+            null
+          );
+          const deliveredAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `CUSTOMER_DELIVERED_${purity.code}`,
+            `Delivered to Customers - ${purity.displayLabel}`,
+            "CUSTOMER_DELIVERED",
+            purity.id,
+            null
+          );
+          await this.postBalancedJournalEntry(tx, {
+            organizationId: validActor.organizationId,
+            actorId: validActor.userId,
+            transactionType: "BILL_CANCELLATION_REVERSAL",
+            businessDate: parseBusinessDate(now),
+            purity,
+            physicalWeight: grp.weight,
+            fineEquivalentWeight: grp.fine,
+            sourceAccount: deliveredAcct,
+            destinationAccount: adminPoolAcct,
+            sourceReference: creditNoteNumber,
+            reason: `Bill ${bill.billNumber} cancelled (${creditNoteNumber}): return extra ${grp.weight.toFixed(
+              3
+            )}g to Admin ${purity.displayLabel} Stock`,
+            idempotencyKey: `bill_extra_rev_${bill.id}_${purity.id}_${now.getTime()}`,
+          });
+        }
+      }
+
       if (bill.billType === "MANUAL_COMMERCIAL" && bill.deliveredFineMetal.gt(ZERO)) {
         const directLinesWithMetal = lines.filter(
           (l) => l.netWeight.gt(ZERO) && l.touchSnapshot.gt(ZERO)
@@ -11943,6 +12149,8 @@ export class ErpDomainService {
         stoneWeight?: DecimalInput;
         adWeight?: DecimalInput;
         netWeight?: DecimalInput;
+        deductExtraFromAdminStock?: boolean;
+        extraAdminStockWeight?: DecimalInput;
       }>;
     }
   ): Promise<{
@@ -12153,16 +12361,149 @@ export class ErpDomainService {
         }
       }
 
+      let extraAdminDeltaFine = ZERO;
+      if (bill.billType === "ORDER_DELIVERY") {
+        const prevExtraByPurity = new Map<
+          string,
+          { weight: Decimal; fine: Decimal }
+        >();
+        for (const pl of prevLines) {
+          if (pl.lineType !== "ORDER_LINE" || !pl.purityId) continue;
+          const parsedExtra = parseExtraAdminStockWeight(pl.adjustmentReason);
+          if (parsedExtra <= 0) continue;
+          const exWt = roundInternal(parsedExtra);
+          const exFine = calculateFineEquivalent(exWt, pl.touchSnapshot);
+          const cur = prevExtraByPurity.get(pl.purityId) ?? {
+            weight: ZERO,
+            fine: ZERO,
+          };
+          cur.weight = roundInternal(cur.weight.add(exWt));
+          cur.fine = roundInternal(cur.fine.add(exFine));
+          prevExtraByPurity.set(pl.purityId, cur);
+        }
+
+        const nextExtraByPurity = new Map<
+          string,
+          { weight: Decimal; fine: Decimal }
+        >();
+        for (const item of built.extraAdminStockDeductions) {
+          if (item.extraWeight.lte(ZERO)) continue;
+          const cur = nextExtraByPurity.get(item.purityId) ?? {
+            weight: ZERO,
+            fine: ZERO,
+          };
+          cur.weight = roundInternal(cur.weight.add(item.extraWeight));
+          cur.fine = roundInternal(cur.fine.add(item.extraFine));
+          nextExtraByPurity.set(item.purityId, cur);
+        }
+
+        const allExtraPurityIds = new Set<string>([
+          ...prevExtraByPurity.keys(),
+          ...nextExtraByPurity.keys(),
+        ]);
+        for (const purityId of allExtraPurityIds) {
+          const prevGrp = prevExtraByPurity.get(purityId) ?? {
+            weight: ZERO,
+            fine: ZERO,
+          };
+          const nextGrp = nextExtraByPurity.get(purityId) ?? {
+            weight: ZERO,
+            fine: ZERO,
+          };
+          const deltaPhys = roundInternal(nextGrp.weight.sub(prevGrp.weight));
+          const deltaFine = roundInternal(nextGrp.fine.sub(prevGrp.fine));
+          if (deltaPhys.isZero() && deltaFine.isZero()) continue;
+
+          const purity = await tx.getPurityById(
+            validActor.organizationId,
+            purityId
+          );
+          if (!purity) {
+            throw new NotFoundError(`Purity ${purityId} not found`);
+          }
+          const adminPoolAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `ADMIN_POOL_${purity.code}`,
+            `Admin Pool - ${purity.displayLabel}`,
+            "ADMIN_KARAT_POOL",
+            purity.id,
+            null
+          );
+          const deliveredAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `CUSTOMER_DELIVERED_${purity.code}`,
+            `Delivered to Customers - ${purity.displayLabel}`,
+            "CUSTOMER_DELIVERED",
+            purity.id,
+            null
+          );
+
+          if (deltaPhys.gt(ZERO)) {
+            if (adminPoolAcct.cachedPhysicalBalance.lt(deltaPhys)) {
+              throw new ConflictError(
+                `Insufficient Admin Stock in ${purity.displayLabel} for extra bill weight: available ${adminPoolAcct.cachedPhysicalBalance.toFixed(
+                  3
+                )}g, required ${deltaPhys.toFixed(3)}g`
+              );
+            }
+            await this.postBalancedJournalEntry(tx, {
+              organizationId: validActor.organizationId,
+              actorId: validActor.userId,
+              transactionType: "BILL_POST_AND_DELIVER",
+              businessDate: billDate,
+              purity,
+              physicalWeight: deltaPhys,
+              fineEquivalentWeight: deltaFine,
+              sourceAccount: adminPoolAcct,
+              destinationAccount: deliveredAcct,
+              sourceReference: bill.billNumber,
+              reason: `Edited Bill ${bill.billNumber}: deduct additional ${deltaPhys.toFixed(
+                3
+              )}g from Admin ${purity.displayLabel} Stock`,
+              idempotencyKey: `edit_bill_extra_del_${bill.id}_${purity.id}_${now.getTime()}`,
+            });
+            extraAdminDeltaFine = roundInternal(extraAdminDeltaFine.add(deltaFine));
+          } else if (deltaPhys.lt(ZERO)) {
+            const retPhys = deltaPhys.abs();
+            const retFine = deltaFine.abs();
+            await this.postBalancedJournalEntry(tx, {
+              organizationId: validActor.organizationId,
+              actorId: validActor.userId,
+              transactionType: "BILL_CANCELLATION_REVERSAL",
+              businessDate: parseBusinessDate(now),
+              purity,
+              physicalWeight: retPhys,
+              fineEquivalentWeight: retFine,
+              sourceAccount: deliveredAcct,
+              destinationAccount: adminPoolAcct,
+              sourceReference: bill.billNumber,
+              reason: `Edited Bill ${bill.billNumber}: return ${retPhys.toFixed(
+                3
+              )}g extra weight to Admin ${purity.displayLabel} Stock`,
+              idempotencyKey: `edit_bill_extra_rev_${bill.id}_${purity.id}_${now.getTime()}`,
+            });
+            extraAdminDeltaFine = roundInternal(extraAdminDeltaFine.sub(retFine));
+          }
+        }
+      }
+
+      const nextDeliveredFine = roundInternal(
+        bill.deliveredFineMetal
+          .add(additionalDeliveredFine)
+          .add(extraAdminDeltaFine)
+      );
       const updatedBill: CustomerBillEntity = {
         ...bill,
         billDate,
         notes: input.notes !== undefined ? input.notes.trim() || null : bill.notes,
         totalFineGold: built.totalFineGold,
         totalCashRupees: built.totalCashRupees,
-        deliveredFineMetal: roundInternal(
-          bill.deliveredFineMetal.add(additionalDeliveredFine)
+        deliveredFineMetal: nextDeliveredFine,
+        commercialMakingFine: roundInternal(
+          built.totalFineGold.sub(nextDeliveredFine)
         ),
-        commercialMakingFine: built.commercialMakingFine,
         settlementStatus,
         closingFineDueSnapshot: roundInternal(
           (bill.historicalFineBalance ?? ZERO)

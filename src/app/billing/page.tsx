@@ -177,6 +177,7 @@ interface OrderLineDraft {
   stoneChargeRupees: string;
   rupeeDiscount: string;
   adjustmentReason: string;
+  deductExtraFromAdminStock?: boolean;
 }
 
 const WASTAGE_PRESET_OPTIONS = [
@@ -550,6 +551,7 @@ function BillingWorkspaceInner() {
           stoneChargeRupees: "0",
           rupeeDiscount: "0",
           adjustmentReason: "",
+          deductExtraFromAdminStock: false,
         };
       }
     }
@@ -588,6 +590,7 @@ function BillingWorkspaceInner() {
           stoneChargeRupees: "0",
           rupeeDiscount: "0",
           adjustmentReason: "",
+          deductExtraFromAdminStock: false,
         };
       }
       return next;
@@ -636,9 +639,14 @@ function BillingWorkspaceInner() {
           Number(draft.stoneChargeRupees || 0) -
           Number(draft.rupeeDiscount || 0);
 
+        const extraOverOrder = Math.max(
+          0,
+          Number((Number(draft.netWeight || 0) - origNet).toFixed(3))
+        );
+        const extraDeducted = draft.deductExtraFromAdminStock ? extraOverOrder : 0;
         fineTotal += lineFine;
         inrTotal += lineInr;
-        deliveredFine += (origNet * touch) / 100;
+        deliveredFine += ((origNet + extraDeducted) * touch) / 100;
       }
     } else {
       for (const ml of manualLines) {
@@ -793,18 +801,39 @@ function BillingWorkspaceInner() {
           const ord = orders.find((o) => o.id === l.orderId);
           const grossWt = ord?.grossWeight ?? l.grossWeight;
           const netWt = ord?.netWeight ?? l.netWeight;
+          const extraStockMatch = (l.adjustmentReason || "").match(
+            /Extra Admin Stock:\s*-?([0-9.]+)\s*g/i
+          );
+          const extraStockVal = extraStockMatch ? Number(extraStockMatch[1]) : 0;
+          const origGrossNum = Number(grossWt || 0);
+          const origStoneNum = Math.max(0, origGrossNum - Number(netWt || 0));
+          const savedBaseWt = Number(l.grossWeight || 0);
           const isWithStones =
-            Number(l.grossWeight) > 0 &&
-            Math.abs(Number(l.grossWeight) - Number(grossWt)) < 0.002 &&
-            Math.abs(Number(grossWt) - Number(netWt)) > 0.002;
+            savedBaseWt > 0 &&
+            origStoneNum > 0.002 &&
+            (Math.abs(savedBaseWt - origGrossNum) < 0.002 ||
+              (extraStockVal > 0 &&
+                Math.abs(savedBaseWt - (origGrossNum + extraStockVal)) < 0.002));
+          const restoredNetWt =
+            savedBaseWt > 0
+              ? isWithStones
+                ? Math.max(0, savedBaseWt - origStoneNum).toFixed(3)
+                : savedBaseWt.toFixed(3)
+              : netWt;
+          const restoredFinishWt =
+            savedBaseWt > 0
+              ? isWithStones
+                ? savedBaseWt.toFixed(3)
+                : (savedBaseWt + origStoneNum).toFixed(3)
+              : grossWt;
           const ghotMatch = (l.adjustmentReason || "").match(/Setting Ghot:\s*\+?([0-9.]+)\s*g/i);
           const parsedGhot = ghotMatch ? ghotMatch[1] : "0";
           const meenaMatch = (l.adjustmentReason || "").match(/Meena:\s*([+-]?[0-9.]+)\s*g/i);
           const parsedMeena = meenaMatch ? meenaMatch[1] : "0";
           nextOrders[l.orderId] = {
             orderId: l.orderId,
-            finishWeight: grossWt,
-            netWeight: netWt,
+            finishWeight: restoredFinishWt,
+            netWeight: restoredNetWt,
             baseWeightOption: isWithStones ? "with_stones" : "pure_gold",
             settingGhotWeight: parsedGhot,
             customStoneWeight: Number(l.stoneWeight || 0) === 0 ? "0" : l.stoneWeight,
@@ -818,7 +847,11 @@ function BillingWorkspaceInner() {
             makingChargesRupees: String(Number(l.makingCharges || 0)),
             stoneChargeRupees: String(Number(l.stoneChargeRupees || 0)),
             rupeeDiscount: String(Number(l.rupeeDiscount || 0)),
-            adjustmentReason: l.adjustmentReason || "",
+            deductExtraFromAdminStock: extraStockVal > 0,
+            adjustmentReason: (l.adjustmentReason || "")
+              .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+              .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
+              .trim(),
           };
         } else if (l.lineType === "MANUAL_SERVICE") {
           extraInr += Number(l.makingCharges || 0);
@@ -887,9 +920,18 @@ function BillingWorkspaceInner() {
                 0,
                 baseWt + settingGhot + customStone + customAd + customMeena
               );
+              const ord = orders.find((o) => o.id === draft.orderId);
+              const origNet = Number(ord?.netWeight || 0);
+              const editedNet = Number(draft.netWeight || 0);
+              const extraOverOrder = Math.max(
+                0,
+                Number((editedNet - origNet).toFixed(3))
+              );
               const cleanedReason = (draft.adjustmentReason || "")
                 .replace(/\|?\s*Setting Ghot:\s*\+?[0-9.]+\s*g/gi, "")
                 .replace(/\|?\s*Meena:\s*[+-]?[0-9.]+\s*g/gi, "")
+                .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+                .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
                 .trim();
               const reasonParts = [
                 ...(cleanedReason ? [cleanedReason] : []),
@@ -899,6 +941,8 @@ function BillingWorkspaceInner() {
                   : []),
               ];
               const combinedReason = reasonParts.join(" | ");
+              const shouldDeductExtra =
+                Boolean(draft.deductExtraFromAdminStock) && extraOverOrder > 0;
               return {
                 ...draft,
                 billingBasis: "MANUAL" as const,
@@ -907,6 +951,10 @@ function BillingWorkspaceInner() {
                 customStoneWeight: customStone.toFixed(3),
                 customAdWeight: customAd.toFixed(3),
                 customNetWeight: finalBillingWt.toFixed(3),
+                deductExtraFromAdminStock: shouldDeductExtra,
+                extraAdminStockWeight: shouldDeductExtra
+                  ? extraOverOrder.toFixed(3)
+                  : "0",
                 adjustmentReason: combinedReason,
               };
             })
@@ -2482,6 +2530,10 @@ function BillingWorkspaceInner() {
                           const customMeena = Number(draft.customMeenaWeight || 0);
                           const totalCustomStone = customStone + customAd + customMeena;
                           const finalBillingWt = Math.max(0, baseWt + settingGhot + totalCustomStone);
+                          const extraOverOrder = Math.max(
+                            0,
+                            Number((Number(draft.netWeight || 0) - Number(ord.netWeight || 0)).toFixed(3))
+                          );
                           const lineFine =
                             (finalBillingWt * effectivePurity) / 100 +
                             Number(draft.extraFineCharge || 0) -
@@ -2606,6 +2658,31 @@ function BillingWorkspaceInner() {
                                 <div className="text-[10px] text-right text-slate-500 mt-0.5">
                                   Gold: {ord.netWeight}g
                                 </div>
+                                {extraOverOrder > 0 && (
+                                  <label className="mt-1.5 flex items-start gap-1.5 p-1.5 rounded-xs border border-amber-300 bg-amber-50/80 text-[10px] text-amber-950 cursor-pointer leading-tight max-w-[175px]">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(draft.deductExtraFromAdminStock)}
+                                      onChange={(e) =>
+                                        updateOrderLine(draft.orderId, {
+                                          deductExtraFromAdminStock: e.target.checked,
+                                        })
+                                      }
+                                      className="mt-0.5 shrink-0 cursor-pointer"
+                                    />
+                                    <span>
+                                      Deduct extra{" "}
+                                      <strong className="font-mono">
+                                        +{extraOverOrder.toFixed(3)}g
+                                      </strong>{" "}
+                                      from Admin{" "}
+                                      <strong>
+                                        {ord.purityLabel || `${ord.touchPercent}%`}
+                                      </strong>{" "}
+                                      Stock
+                                    </span>
+                                  </label>
+                                )}
                               </td>
 
                               {/* 4b. Setting Ghot / Making Charge (Always +) */}

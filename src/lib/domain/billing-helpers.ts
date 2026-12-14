@@ -9,6 +9,14 @@ import {
   CustomerEntity,
 } from "./types";
 
+export function parseExtraAdminStockWeight(reason?: string | null): number {
+  if (!reason) return 0;
+  const m = reason.match(/Extra Admin Stock:\s*-?([0-9.]+)\s*g/i);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export interface BillColumnConfig {
   sr: boolean;
   photo: boolean;
@@ -335,6 +343,8 @@ export function renderBillSnapshotHtml(params: {
       const ghotVal = ghotMatch ? Math.max(0, Number(ghotMatch[1])) : 0;
       const displayReason = rawReason
         .replace(/\|?\s*Setting Ghot:\s*\+?[0-9.]+\s*g/gi, "")
+        .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+        .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
         .trim();
 
       let displayGrossNum = Number(line.grossWeight);
