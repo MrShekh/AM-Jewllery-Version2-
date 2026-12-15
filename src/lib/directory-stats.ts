@@ -403,32 +403,63 @@ export async function getKarigarProfileWorkspace(
     prisma.orderProcess.findMany({
       where: {
         organizationId: actor.organizationId,
-        assignedKarigarId: karigarId,
-        order: { status: { not: "CANCELLED" } },
-        ...(hasSheetFilter
-          ? {
-              OR: [
-                { order: sheetWhere },
-                {
-                  processLossRecords: {
-                    some: {
-                      karigarId,
-                      eligibilityStatus: { not: "VOIDED" },
-                      ...sheetWhere,
-                    },
+        AND: [
+          {
+            OR: [
+              { assignedKarigarId: karigarId },
+              {
+                processLossRecords: {
+                  some: {
+                    karigarId,
+                    eligibilityStatus: { not: "VOIDED" as const },
+                    ...sheetWhere,
                   },
                 },
-                {
-                  visits: {
-                    some: {
-                      karigarId,
-                      ...sheetWhere,
-                    },
+              },
+            ],
+          },
+          {
+            OR: [
+              { order: { status: { not: "CANCELLED" as const } } },
+              {
+                processLossRecords: {
+                  some: {
+                    karigarId,
+                    eligibilityStatus: { not: "VOIDED" as const },
+                    ...sheetWhere,
                   },
                 },
-              ],
-            }
-          : {}),
+              },
+            ],
+          },
+          ...(hasSheetFilter
+            ? [
+                {
+                  OR: [
+                    { order: sheetWhere },
+                    {
+                      processLossRecords: {
+                        some: {
+                          karigarId,
+                          eligibilityStatus: { not: "VOIDED" as const },
+                          ...sheetWhere,
+                        },
+                      },
+                    },
+                    {
+                      visits: {
+                        some: {
+                          karigarId,
+                          status: { not: "REVERSED" as const },
+                          ...sheetWhere,
+                        },
+                      },
+                    },
+                  ],
+                },
+              ]
+            : []),
+        ],
       },
       include: {
         order: {
@@ -436,6 +467,7 @@ export async function getKarigarProfileWorkspace(
             id: true,
             bagNumber: true,
             orderName: true,
+            photoUrl: true,
             status: true,
             deliveryStatus: true,
             registerSheetId: true,
@@ -453,9 +485,31 @@ export async function getKarigarProfileWorkspace(
             },
           },
         },
+        visits: {
+          where: {
+            karigarId,
+            status: { not: "REVERSED" },
+            ...(hasSheetFilter ? sheetWhere : {}),
+          },
+          orderBy: { visitNumber: "asc" },
+          select: {
+            id: true,
+            visitNumber: true,
+            grossInWeight: true,
+            grossOutWeight: true,
+            extraMetalReturnedWeight: true,
+            rawLossWeight: true,
+            fineLossWeight: true,
+          },
+        },
         stoneComponentEntries: {
           where: { direction: "ADDED" },
-          select: { componentType: true, pieces: true, weightGrams: true },
+          select: {
+            processVisitId: true,
+            componentType: true,
+            pieces: true,
+            weightGrams: true,
+          },
         },
       },
       orderBy: { updatedAt: "desc" },
@@ -574,26 +628,32 @@ export async function getKarigarProfileWorkspace(
 
   let totalAdPieces = 0;
   let totalKlPieces = 0;
+  let totalAdWeightGrams = 0;
+  let totalKlWeightGrams = 0;
 
   const orderProcessRows = processes.map((proc) => {
     orderIds.add(proc.orderId);
+    const isCancelled = proc.order.status === "CANCELLED";
     const isDelivered = proc.order.deliveryStatus === "DELIVERED";
+    const isCurrentAssignee = proc.assignedKarigarId === karigarId;
+    const isActiveEligible = isCurrentAssignee && !isCancelled && !isDelivered;
     const orderMatchesSelectedSheet = !hasSheetFilter
       ? true
       : sheetId === "ACTIVE"
       ? (proc.order.registerSheetId ?? null) === null
       : proc.order.registerSheetId === sheetId;
-    if (orderMatchesSelectedSheet && !isDelivered && proc.status !== "CLOSED") {
+    if (isActiveEligible && orderMatchesSelectedSheet && proc.status !== "CLOSED") {
       activeOrderIds.add(proc.orderId);
     }
-    const rawCust = Number(proc.custodyMetalWeight || 0);
+    const rawCust =
+      isCancelled || !isCurrentAssignee ? 0 : Number(proc.custodyMetalWeight || 0);
     const folderCust = orderMatchesSelectedSheet ? rawCust : 0;
-    if (orderMatchesSelectedSheet && !isDelivered && proc.status === "IN_PROGRESS") {
+    if (isActiveEligible && orderMatchesSelectedSheet && proc.status === "IN_PROGRESS") {
       inProgressOrderIds.add(proc.orderId);
     }
     if (
+      isActiveEligible &&
       orderMatchesSelectedSheet &&
-      !isDelivered &&
       proc.status === "PENDING" &&
       folderCust > 0
     ) {
@@ -629,20 +689,69 @@ export async function getKarigarProfileWorkspace(
     karatMap.get(p.id)!.orderIds.add(proc.orderId);
 
     const procLoss = lossByOrderProcess.get(proc.id) || { raw: 0, fine: 0 };
-    const adPieces = proc.stoneComponentEntries
-      .filter((s) => s.componentType === "AD")
-      .reduce((acc, s) => acc + (s.pieces || 0), 0);
-    const klPieces = proc.stoneComponentEntries
-      .filter((s) => s.componentType === "KL")
-      .reduce((acc, s) => acc + (s.pieces || 0), 0);
+
+    // IN / OUT / Extra Returned / Visit breakdown scoped to selected sheet
+    const matchedVisits = proc.visits ?? [];
+    const inWeightNum =
+      matchedVisits.length > 0
+        ? matchedVisits.reduce((s, v) => s + Number(v.grossInWeight || 0), 0)
+        : orderMatchesSelectedSheet
+        ? Number(proc.latestGrossInWeight || proc.issuedMetalWeight || 0)
+        : 0;
+    const outWeightNum =
+      matchedVisits.length > 0
+        ? matchedVisits.reduce((s, v) => s + Number(v.grossOutWeight || 0), 0)
+        : 0;
+    const extraReturnNum =
+      matchedVisits.length > 0
+        ? matchedVisits.reduce(
+            (s, v) => s + Number(v.extraMetalReturnedWeight || 0),
+            0
+          )
+        : 0;
+    const visitDetails = matchedVisits.map((v) => ({
+      visitNumber: v.visitNumber,
+      grossIn: Number(v.grossInWeight || 0).toFixed(3),
+      grossOut: Number(v.grossOutWeight || 0).toFixed(3),
+      extraReturn: Number(v.extraMetalReturnedWeight || 0).toFixed(3),
+      rawLoss: Number(v.rawLossWeight || 0).toFixed(3),
+      fineLoss: Number(v.fineLossWeight || 0).toFixed(3),
+    }));
+
+    const matchedVisitIds = new Set(matchedVisits.map((v) => v.id));
+    const hasVisitTaggedStones = proc.stoneComponentEntries.some(
+      (s) => Boolean(s.processVisitId)
+    );
+    const scopedStones =
+      hasSheetFilter && matchedVisits.length > 0 && hasVisitTaggedStones
+        ? proc.stoneComponentEntries.filter(
+            (s) => !s.processVisitId || matchedVisitIds.has(s.processVisitId)
+          )
+        : proc.stoneComponentEntries;
+
+    const adEntries = scopedStones.filter((s) => s.componentType === "AD");
+    const klEntries = scopedStones.filter((s) => s.componentType === "KL");
+    const adPieces = adEntries.reduce((acc, s) => acc + (s.pieces || 0), 0);
+    const klPieces = klEntries.reduce((acc, s) => acc + (s.pieces || 0), 0);
+    const adWeightGrams = adEntries.reduce(
+      (acc, s) => acc + Number(s.weightGrams || 0),
+      0
+    );
+    const klWeightGrams = klEntries.reduce(
+      (acc, s) => acc + Number(s.weightGrams || 0),
+      0
+    );
     totalAdPieces += adPieces;
     totalKlPieces += klPieces;
+    totalAdWeightGrams += adWeightGrams;
+    totalKlWeightGrams += klWeightGrams;
 
     return {
       orderProcessId: proc.id,
       orderId: proc.order.id,
       bagNumber: proc.order.bagNumber,
       orderName: proc.order.orderName,
+      photoUrl: proc.order.photoUrl ?? null,
       customerId: proc.order.customer.id,
       customerName: proc.order.customer.name,
       purityLabel: p.displayLabel,
@@ -650,6 +759,9 @@ export async function getKarigarProfileWorkspace(
       orderStatus: proc.order.status,
       processType: proc.processType,
       processStatus: proc.status,
+      inWeight: inWeightNum.toFixed(3),
+      outWeight: outWeightNum.toFixed(3),
+      extraReturnedWeight: extraReturnNum.toFixed(3),
       custodyWeight: folderCust.toFixed(3),
       movedCustodyNote,
       orderCurrentSheetLabel,
@@ -657,7 +769,10 @@ export async function getKarigarProfileWorkspace(
       rawLossWeight: procLoss.raw.toFixed(3),
       fineLossWeight: procLoss.fine.toFixed(3),
       adPieces,
+      adWeightGrams: adWeightGrams.toFixed(3),
       klPieces,
+      klWeightGrams: klWeightGrams.toFixed(3),
+      visitDetails,
       updatedAt: proc.updatedAt.toISOString(),
     };
   });
@@ -722,7 +837,9 @@ export async function getKarigarProfileWorkspace(
       unallocatedAdvanceFine:
         karigarSummaryFromRecovery?.unallocatedCreditFine ?? "0.000",
       totalAdPieces,
+      totalAdWeightGrams: totalAdWeightGrams.toFixed(3),
       totalKlPieces,
+      totalKlWeightGrams: totalKlWeightGrams.toFixed(3),
     },
     karatWiseLoss,
     orders: orderProcessRows,

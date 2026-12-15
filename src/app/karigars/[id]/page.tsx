@@ -37,7 +37,9 @@ interface KarigarProfileResponse {
     makingDeductedFineWeight: string;
     unallocatedAdvanceFine: string;
     totalAdPieces: number;
+    totalAdWeightGrams?: string;
     totalKlPieces: number;
+    totalKlWeightGrams?: string;
   };
   karatWiseLoss: Array<{
     purityId: string;
@@ -53,6 +55,7 @@ interface KarigarProfileResponse {
     orderId: string;
     bagNumber: string;
     orderName: string;
+    photoUrl?: string | null;
     customerId: string;
     customerName: string;
     purityLabel: string;
@@ -60,6 +63,9 @@ interface KarigarProfileResponse {
     orderStatus: string;
     processType: ProcessType;
     processStatus: string;
+    inWeight?: string;
+    outWeight?: string;
+    extraReturnedWeight?: string;
     custodyWeight: string;
     movedCustodyNote?: string | null;
     orderCurrentSheetLabel?: string;
@@ -67,7 +73,17 @@ interface KarigarProfileResponse {
     rawLossWeight: string;
     fineLossWeight: string;
     adPieces: number;
+    adWeightGrams?: string;
     klPieces: number;
+    klWeightGrams?: string;
+    visitDetails?: Array<{
+      visitNumber: number;
+      grossIn: string;
+      grossOut: string;
+      extraReturn: string;
+      rawLoss: string;
+      fineLoss: string;
+    }>;
     updatedAt: string;
   }>;
   recovery: {
@@ -120,6 +136,15 @@ export default function KarigarProfilePage() {
   const [orderViewTab, setOrderViewTab] = useState<"ACTIVE" | "PENDING" | "COMPLETED">("ACTIVE");
   const [orderSearch, setOrderSearch] = useState<string>("");
   const [showAllRecoveryRows, setShowAllRecoveryRows] = useState<boolean>(false);
+  const [printModalOpen, setPrintModalOpen] = useState<boolean>(false);
+  const [printScope, setPrintScope] = useState<
+    "ALL_IN_SHEET" | "COMPLETED_ONLY" | "ACTIVE_ONLY"
+  >("ALL_IN_SHEET");
+  const [printWithPhotos, setPrintWithPhotos] = useState<boolean>(true);
+  const [printSortBy, setPrintSortBy] = useState<
+    "BAG_ASC" | "LOSS_DESC" | "LATEST"
+  >("BAG_ASC");
+  const [printingSheet, setPrintingSheet] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -161,6 +186,435 @@ export default function KarigarProfilePage() {
   useEffect(() => {
     void loadProfile();
   }, [loadProfile]);
+
+  const handlePrintKarigarSheet = async () => {
+    if (!profile || printingSheet) return;
+    setPrintingSheet(true);
+    try {
+      const esc = (v: unknown) =>
+        String(v ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      const fmt3 = (v: unknown) => Number(v || 0).toFixed(3);
+
+      const sheetTitle =
+        sheetFilter === "ALL"
+          ? "All Folders / Sheets"
+          : sheetFilter === "ACTIVE"
+          ? "Active Sheet (New Orders)"
+          : profile.sheets?.find((s) => s.id === sheetFilter)?.title ||
+            "Selected Folder";
+
+      const filteredOrders = profile.orders.filter((o) => {
+        if (printScope === "COMPLETED_ONLY") {
+          return o.processStatus === "CLOSED";
+        }
+        if (printScope === "ACTIVE_ONLY") {
+          return o.processStatus !== "CLOSED";
+        }
+        return true;
+      });
+
+      const sortedOrders = [...filteredOrders].sort((a, b) => {
+        if (printSortBy === "LOSS_DESC") {
+          return Number(b.rawLossWeight || 0) - Number(a.rawLossWeight || 0);
+        }
+        if (printSortBy === "LATEST") {
+          return (
+            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+          );
+        }
+        const na = Number.parseInt(a.bagNumber, 10);
+        const nb = Number.parseInt(b.bagNumber, 10);
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) {
+          return na - nb;
+        }
+        return a.bagNumber.localeCompare(b.bagNumber);
+      });
+
+      const hasStones =
+        profile.karigar.capabilities.includes("SETTING") ||
+        sortedOrders.some(
+          (o) =>
+            o.adPieces > 0 ||
+            Number(o.adWeightGrams || 0) > 0 ||
+            o.klPieces > 0 ||
+            Number(o.klWeightGrams || 0) > 0
+        );
+
+      let sumIn = 0;
+      let sumOut = 0;
+      let sumExtraRet = 0;
+      let sumAdPcs = 0;
+      let sumAdWt = 0;
+      let sumKlPcs = 0;
+      let sumKlWt = 0;
+      let sumRawLoss = 0;
+      let sumFineLoss = 0;
+
+      const orderRowsHtml = sortedOrders
+        .map((o, idx) => {
+          const inWt = Number(o.inWeight || 0);
+          const outWt = Number(o.outWeight || 0);
+          const exRet = Number(o.extraReturnedWeight || 0);
+          const adWt = Number(o.adWeightGrams || 0);
+          const klWt = Number(o.klWeightGrams || 0);
+          const rawL = Number(o.rawLossWeight || 0);
+          const fineL = Number(o.fineLossWeight || 0);
+
+          sumIn += inWt;
+          sumOut += outWt;
+          sumExtraRet += exRet;
+          sumAdPcs += o.adPieces || 0;
+          sumAdWt += adWt;
+          sumKlPcs += o.klPieces || 0;
+          sumKlWt += klWt;
+          sumRawLoss += rawL;
+          sumFineLoss += fineL;
+
+          const statusTag =
+            o.orderStatus === "CANCELLED"
+              ? " <span style=\"color:#9a3412;font-size:9px;\">(Cancelled/Melted)</span>"
+              : o.processStatus === "IN_PROGRESS"
+              ? " <span style=\"color:#1d4ed8;font-size:9px;\">(Running)</span>"
+              : o.processStatus === "PENDING"
+              ? " <span style=\"color:#b45309;font-size:9px;\">(Pending)</span>"
+              : "";
+
+          const multiVisitNote =
+            o.visitDetails && o.visitDetails.length > 1
+              ? `<div style="font-size:8.5px;color:#475569;margin-top:2px;">${o.visitDetails
+                  .map(
+                    (vd) =>
+                      `v${vd.visitNumber}: ${vd.grossIn}→${vd.grossOut} (L:${vd.rawLoss})`
+                  )
+                  .join(" • ")}</div>`
+              : "";
+
+          const photoCell = printWithPhotos
+            ? `<td style="text-align:center;width:44px;padding:3px;">${
+                o.photoUrl
+                  ? `<img src="${esc(
+                      o.photoUrl
+                    )}" alt="" style="width:36px;height:36px;object-fit:cover;border:1px solid #cbd5e1;border-radius:2px;display:block;margin:0 auto;" />`
+                  : `<span style="color:#94a3b8;font-size:9px;">—</span>`
+              }</td>`
+            : "";
+
+          const adCell = hasStones
+            ? `<td style="text-align:right;font-family:monospace;">${
+                o.adPieces > 0 || adWt > 0
+                  ? `${adWt.toFixed(3)}g<div style="font-size:9px;color:#1e40af;">${o.adPieces} pcs</div>`
+                  : "—"
+              }</td>`
+            : "";
+
+          const klCell = hasStones
+            ? `<td style="text-align:right;font-family:monospace;">${
+                o.klPieces > 0 || klWt > 0
+                  ? `${klWt.toFixed(3)}g<div style="font-size:9px;color:#6b21a8;">${o.klPieces} pcs</div>`
+                  : "—"
+              }</td>`
+            : "";
+
+          return `<tr>
+            <td style="text-align:center;color:#64748b;">${idx + 1}</td>
+            <td style="font-family:monospace;font-weight:700;">#${esc(o.bagNumber)}</td>
+            ${photoCell}
+            <td>
+              <div style="font-weight:600;color:#0f172a;">${esc(o.orderName)}${statusTag}</div>
+              <div style="font-size:9px;color:#475569;">${esc(o.customerName)}</div>
+              ${multiVisitNote}
+            </td>
+            <td>${esc(o.purityLabel)}</td>
+            <td>${esc(PROCESS_DISPLAY_LABELS[o.processType] || o.processType)}</td>
+            <td style="text-align:right;font-family:monospace;">${inWt.toFixed(3)}</td>
+            <td style="text-align:right;font-family:monospace;">
+              ${outWt > 0 ? outWt.toFixed(3) : "—"}
+              ${
+                exRet > 0
+                  ? `<div style="font-size:8.5px;color:#047857;">+${exRet.toFixed(
+                      3
+                    )}g ex</div>`
+                  : ""
+              }
+            </td>
+            ${adCell}
+            ${klCell}
+            <td style="text-align:right;font-family:monospace;font-weight:700;color:#be123c;">${rawL.toFixed(
+              3
+            )}</td>
+            <td style="text-align:right;font-family:monospace;font-weight:700;color:#92400e;">${fineL.toFixed(
+              3
+            )}</td>
+          </tr>`;
+        })
+        .join("");
+
+      const karatRowsHtml = profile.karatWiseLoss
+        .map(
+          (k) => `<tr>
+            <td style="font-weight:600;">${esc(k.displayLabel)}</td>
+            <td style="text-align:right;font-family:monospace;">${esc(k.touchPercent)}%</td>
+            <td style="text-align:right;font-family:monospace;">${k.orderCount}</td>
+            <td style="text-align:right;font-family:monospace;color:#be123c;font-weight:600;">${k.rawLossWeight} g</td>
+            <td style="text-align:right;font-family:monospace;color:#92400e;font-weight:700;">${k.fineLossWeight} g</td>
+          </tr>`
+        )
+        .join("");
+
+      const totalSettledFine = (
+        Number(profile.summary.recoveredFineWeight || 0) +
+        Number(profile.summary.writtenOffFineWeight || 0) +
+        Number(profile.summary.makingDeductedFineWeight || 0)
+      ).toFixed(3);
+
+      const printedAtIst = new Date().toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
+
+      const scopeLabel =
+        printScope === "COMPLETED_ONLY"
+          ? "Completed Work Only"
+          : printScope === "ACTIVE_ONLY"
+          ? "Active / Pending Only"
+          : "All Orders in Selected Sheet";
+
+      const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Karigar Verification — ${esc(profile.karigar.name)} (${esc(sheetTitle)})</title>
+  <style>
+    @page { size: A4 ${printWithPhotos || hasStones ? "landscape" : "portrait"}; margin: 9mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; color: #0f172a; margin: 0; font-size: 10.5px; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
+    .kpis { display: grid; grid-template-columns: repeat(${hasStones ? 6 : 5}, 1fr); gap: 6px; margin-bottom: 10px; }
+    .kpi { border: 1px solid #cbd5e1; padding: 6px 8px; border-radius: 3px; background: #f8fafc; }
+    .kpi-label { font-size: 8.5px; text-transform: uppercase; font-weight: 700; color: #475569; }
+    .kpi-val { font-size: 13px; font-weight: 700; font-family: monospace; margin-top: 2px; }
+    .kpi-sub { font-size: 8.5px; color: #64748b; margin-top: 2px; }
+    h3 { font-size: 11px; text-transform: uppercase; margin: 10px 0 4px; color: #1e293b; letter-spacing: 0.03em; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    th, td { border: 1px solid #cbd5e1; padding: 4px 6px; vertical-align: middle; }
+    th { background: #f1f5f9; font-size: 9.5px; text-transform: uppercase; color: #334155; }
+    tr { page-break-inside: avoid; }
+    tfoot td { background: #f1f5f9; font-weight: 700; border-top: 2px solid #64748b; }
+    .signs { display: flex; justify-content: space-between; margin-top: 22px; padding-top: 8px; page-break-inside: avoid; }
+    .sign-box { width: 220px; text-align: center; border-top: 1px solid #334155; padding-top: 4px; font-size: 10px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <div style="font-size:15px;font-weight:700;">AM Jewellery — Karigar Work &amp; Loss Verification Sheet</div>
+      <div style="margin-top:3px;font-size:11.5px;">
+        <strong>Karigar:</strong> ${esc(profile.karigar.name)} (${esc(profile.karigar.karigarCode)})
+        ${profile.karigar.phone ? ` &nbsp;•&nbsp; <strong>Phone:</strong> ${esc(profile.karigar.phone)}` : ""}
+        &nbsp;•&nbsp; <strong>Folder:</strong> ${esc(sheetTitle)}
+      </div>
+    </div>
+    <div style="text-align:right;font-size:9.5px;color:#475569;">
+      <div><strong>Filter:</strong> ${esc(scopeLabel)} (${sortedOrders.length} rows)</div>
+      <div><strong>Printed:</strong> ${esc(printedAtIst)}</div>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">Orders in Sheet</div>
+      <div class="kpi-val">${profile.summary.totalOrders}</div>
+      <div class="kpi-sub">Printed rows: ${sortedOrders.length}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total Loss (Raw)</div>
+      <div class="kpi-val" style="color:#be123c;">${fmt3(profile.summary.totalRawLossWeight)} g</div>
+      <div class="kpi-sub">All processes in sheet</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total Loss (Pure Fine)</div>
+      <div class="kpi-val" style="color:#92400e;">${fmt3(profile.summary.totalFineLossWeight)} g</div>
+      <div class="kpi-sub">Gold Rec: ${fmt3(profile.summary.recoveredFineWeight)} g</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Credit / Lock-Fitting</div>
+      <div class="kpi-val" style="color:#047857;">${totalSettledFine} g</div>
+      <div class="kpi-sub">LF Credit: ${fmt3(profile.summary.writtenOffFineWeight)} g</div>
+    </div>
+    <div class="kpi" style="background:#fffbeb;border-color:#f59e0b;">
+      <div class="kpi-label" style="color:#92400e;">Net Fine To Recover</div>
+      <div class="kpi-val" style="color:#b45309;">${fmt3(profile.summary.pendingRecoverableFine)} g</div>
+      <div class="kpi-sub">${sheetFilter !== "ALL" && profile.summary.overallPendingRecoverableFine ? `All Folders Due: ${fmt3(profile.summary.overallPendingRecoverableFine)} g` : "Payable fine balance"}</div>
+    </div>
+    ${
+      hasStones
+        ? `<div class="kpi">
+            <div class="kpi-label">Setting Stones (AD / KL)</div>
+            <div class="kpi-val" style="font-size:11px;color:#1e40af;">AD: ${sumAdWt.toFixed(3)}g (${sumAdPcs} pcs)</div>
+            <div class="kpi-sub" style="color:#6b21a8;font-weight:700;">KL: ${sumKlWt.toFixed(3)}g (${sumKlPcs} pcs)</div>
+          </div>`
+        : ""
+    }
+  </div>
+
+  <h3>Karat-Wise Order Loss Summary (${esc(sheetTitle)})</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="text-align:left;">Karat / Purity</th>
+        <th style="text-align:right;">Touch %</th>
+        <th style="text-align:right;">Total Orders</th>
+        <th style="text-align:right;">Raw Metal Loss (g)</th>
+        <th style="text-align:right;">Fine Equivalent Loss (g)</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${
+        karatRowsHtml ||
+        `<tr><td colspan="5" style="text-align:center;color:#64748b;">No loss recorded in this folder.</td></tr>`
+      }
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="3" style="text-align:right;">TOTAL:</td>
+        <td style="text-align:right;font-family:monospace;color:#be123c;">${fmt3(profile.summary.totalRawLossWeight)} g</td>
+        <td style="text-align:right;font-family:monospace;color:#92400e;">${fmt3(profile.summary.totalFineLossWeight)} g</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <h3>Order-Wise Work &amp; Loss Breakdown (${sortedOrders.length} Entries)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28px;">Sr</th>
+        <th style="text-align:left;width:54px;">Bag #</th>
+        ${printWithPhotos ? `<th style="width:44px;">Photo</th>` : ""}
+        <th style="text-align:left;">Order &amp; Customer</th>
+        <th style="text-align:left;width:68px;">Karat</th>
+        <th style="text-align:left;width:76px;">Process</th>
+        <th style="text-align:right;width:62px;">IN (g)</th>
+        <th style="text-align:right;width:64px;">OUT (g)</th>
+        ${
+          hasStones
+            ? `<th style="text-align:right;width:68px;">AD (Wt/Pcs)</th><th style="text-align:right;width:68px;">KL (Wt/Pcs)</th>`
+            : ""
+        }
+        <th style="text-align:right;width:64px;">Loss (g)</th>
+        <th style="text-align:right;width:68px;">Fine Loss</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${
+        orderRowsHtml ||
+        `<tr><td colspan="${(printWithPhotos ? 10 : 9) + (hasStones ? 2 : 0)}" style="text-align:center;color:#64748b;padding:12px;">No order entries for this selection.</td></tr>`
+      }
+    </tbody>
+    ${
+      sortedOrders.length > 0
+        ? `<tfoot>
+            <tr>
+              <td colspan="${printWithPhotos ? 6 : 5}" style="text-align:right;">TOTAL (${sortedOrders.length} rows):</td>
+              <td style="text-align:right;font-family:monospace;">${sumIn.toFixed(3)} g</td>
+              <td style="text-align:right;font-family:monospace;">${sumOut.toFixed(3)} g${
+                sumExtraRet > 0
+                  ? `<div style="font-size:8.5px;color:#047857;">+${sumExtraRet.toFixed(
+                      3
+                    )}g ex</div>`
+                  : ""
+              }</td>
+              ${
+                hasStones
+                  ? `<td style="text-align:right;font-family:monospace;color:#1e40af;">${sumAdWt.toFixed(
+                      3
+                    )}g<div style="font-size:9px;">${sumAdPcs} pcs</div></td><td style="text-align:right;font-family:monospace;color:#6b21a8;">${sumKlWt.toFixed(
+                      3
+                    )}g<div style="font-size:9px;">${sumKlPcs} pcs</div></td>`
+                  : ""
+              }
+              <td style="text-align:right;font-family:monospace;color:#be123c;">${sumRawLoss.toFixed(
+                3
+              )} g</td>
+              <td style="text-align:right;font-family:monospace;color:#92400e;">${sumFineLoss.toFixed(
+                3
+              )} g</td>
+            </tr>
+          </tfoot>`
+        : ""
+    }
+  </table>
+
+  <div class="signs">
+    <div class="sign-box">Karigar Verified &amp; Signed (${esc(profile.karigar.name)})</div>
+    <div class="sign-box">Manager / Owner Signature</div>
+  </div>
+</body>
+</html>`;
+
+      const iframe = document.createElement("iframe");
+      iframe.style.position = "fixed";
+      iframe.style.right = "0";
+      iframe.style.bottom = "0";
+      iframe.style.width = "0";
+      iframe.style.height = "0";
+      iframe.style.border = "0";
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentWindow?.document;
+      if (!doc || !iframe.contentWindow) {
+        iframe.remove();
+        setPrintingSheet(false);
+        return;
+      }
+
+      doc.open();
+      doc.write(html);
+      doc.close();
+
+      await new Promise<void>((resolve) => {
+        const imgs = Array.from(doc.querySelectorAll("img"));
+        if (imgs.length === 0) {
+          setTimeout(resolve, 120);
+          return;
+        }
+        let pending = imgs.length;
+        const timeout = setTimeout(resolve, 2500);
+        const doneOne = () => {
+          pending -= 1;
+          if (pending <= 0) {
+            clearTimeout(timeout);
+            setTimeout(resolve, 100);
+          }
+        };
+        for (const img of imgs) {
+          if (img.complete) {
+            doneOne();
+          } else {
+            img.addEventListener("load", doneOne, { once: true });
+            img.addEventListener("error", doneOne, { once: true });
+          }
+        }
+      });
+
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+      setTimeout(() => {
+        iframe.remove();
+      }, 2000);
+      setPrintModalOpen(false);
+    } finally {
+      setPrintingSheet(false);
+    }
+  };
 
   if (!actor) {
     return <div className="p-6 text-xs text-slate-600">Loading karigar profile...</div>;
@@ -247,6 +701,13 @@ export default function KarigarProfilePage() {
                     Overall Due (All Folders): {profile.summary.overallPendingRecoverableFine}g
                   </span>
                 )}
+              <button
+                type="button"
+                onClick={() => setPrintModalOpen(true)}
+                className="px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xs cursor-pointer"
+              >
+                Print Verification Sheet
+              </button>
               <Link
                 href={`/recovery?karigarId=${profile.karigar.id}`}
                 className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-xs"
@@ -399,13 +860,25 @@ export default function KarigarProfilePage() {
                     {showStones && (
                       <div className="bg-white border border-slate-200 rounded-xs p-3">
                         <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                          6. Setting Stones (Pcs)
+                          6. Setting Stones (AD / KL)
                         </div>
-                        <div className="mt-1 text-base font-bold font-mono text-blue-800">
-                          AD: {profile.summary.totalAdPieces}
+                        <div className="mt-1 text-sm font-bold font-mono text-blue-800">
+                          AD: {profile.summary.totalAdPieces} pcs
+                          {Number(profile.summary.totalAdWeightGrams || 0) > 0 && (
+                            <span className="text-[11px] font-normal text-slate-600">
+                              {" "}
+                              ({fmt3(profile.summary.totalAdWeightGrams)}g)
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs font-bold font-mono text-purple-800 mt-0.5">
-                          KL: {profile.summary.totalKlPieces}
+                          KL: {profile.summary.totalKlPieces} pcs
+                          {Number(profile.summary.totalKlWeightGrams || 0) > 0 && (
+                            <span className="text-[11px] font-normal text-slate-600">
+                              {" "}
+                              ({fmt3(profile.summary.totalKlWeightGrams)}g)
+                            </span>
+                          )}
                         </div>
                       </div>
                     )}
@@ -685,10 +1158,32 @@ export default function KarigarProfilePage() {
                                 )}
                               </td>
                               <td className="p-2 text-right font-mono text-blue-800">
-                                {o.adPieces > 0 ? o.adPieces : "—"}
+                                {o.adPieces > 0 || Number(o.adWeightGrams || 0) > 0 ? (
+                                  <div>
+                                    <span>{o.adPieces} pcs</span>
+                                    {Number(o.adWeightGrams || 0) > 0 && (
+                                      <div className="text-[10px] text-slate-500">
+                                        {Number(o.adWeightGrams).toFixed(3)}g
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  "—"
+                                )}
                               </td>
                               <td className="p-2 text-right font-mono text-purple-800">
-                                {o.klPieces > 0 ? o.klPieces : "—"}
+                                {o.klPieces > 0 || Number(o.klWeightGrams || 0) > 0 ? (
+                                  <div>
+                                    <span>{o.klPieces} pcs</span>
+                                    {Number(o.klWeightGrams || 0) > 0 && (
+                                      <div className="text-[10px] text-slate-500">
+                                        {Number(o.klWeightGrams).toFixed(3)}g
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  "—"
+                                )}
                               </td>
                               <td className="p-2 text-right font-mono text-rose-700">
                                 {o.rawLossWeight}
@@ -878,6 +1373,143 @@ export default function KarigarProfilePage() {
           </>
         ) : null}
       </div>
+
+      {printModalOpen && profile && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => !printingSheet && setPrintModalOpen(false)}
+        >
+          <div
+            className="bg-white border border-slate-300 rounded-xs shadow-xl max-w-md w-full p-4 space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Print Karigar Verification Sheet
+              </h3>
+              <button
+                type="button"
+                disabled={printingSheet}
+                onClick={() => setPrintModalOpen(false)}
+                className="px-2 py-0.5 border border-slate-300 rounded-xs text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xs space-y-0.5 text-[11px]">
+              <div>
+                <strong>Karigar:</strong> {profile.karigar.name} ({profile.karigar.karigarCode})
+              </div>
+              <div>
+                <strong>Selected Sheet:</strong>{" "}
+                {sheetFilter === "ALL"
+                  ? "All Folders / Sheets"
+                  : sheetFilter === "ACTIVE"
+                  ? "Active Sheet (New Orders)"
+                  : profile.sheets?.find((s) => s.id === sheetFilter)?.title || "Selected Folder"}
+              </div>
+              <div>
+                <strong>Total Loss:</strong>{" "}
+                <span className="font-mono font-bold text-rose-700">
+                  {Number(profile.summary.totalRawLossWeight || 0).toFixed(3)} g raw
+                </span>{" "}
+                ({" "}
+                <span className="font-mono font-bold text-amber-800">
+                  {Number(profile.summary.totalFineLossWeight || 0).toFixed(3)} g fine
+                </span>
+                )
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Which Orders to Include?
+                </label>
+                <select
+                  value={printScope}
+                  onChange={(e) =>
+                    setPrintScope(
+                      e.target.value as "ALL_IN_SHEET" | "COMPLETED_ONLY" | "ACTIVE_ONLY"
+                    )
+                  }
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-xs bg-white"
+                >
+                  <option value="ALL_IN_SHEET">
+                    All Orders in Selected Sheet ({profile.orders.length} rows)
+                  </option>
+                  <option value="COMPLETED_ONLY">
+                    Completed Work Only (
+                    {profile.orders.filter((o) => o.processStatus === "CLOSED").length} rows)
+                  </option>
+                  <option value="ACTIVE_ONLY">
+                    Active / Pending Only (
+                    {profile.orders.filter((o) => o.processStatus !== "CLOSED").length} rows)
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Sort Orders By
+                </label>
+                <select
+                  value={printSortBy}
+                  onChange={(e) =>
+                    setPrintSortBy(e.target.value as "BAG_ASC" | "LOSS_DESC" | "LATEST")
+                  }
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-xs bg-white"
+                >
+                  <option value="BAG_ASC">Bag Number (Smallest → Largest)</option>
+                  <option value="LOSS_DESC">Highest Loss First</option>
+                  <option value="LATEST">Most Recently Updated</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 p-2 border border-slate-200 rounded-xs bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printWithPhotos}
+                  onChange={(e) => setPrintWithPhotos(e.target.checked)}
+                />
+                <span className="font-medium text-slate-800">
+                  Include Order Photos (thumbnails alongside Bag #)
+                </span>
+              </label>
+
+              <div className="text-[11px] text-slate-500">
+                Includes Karat-Wise Summary, IN (g), OUT (g), Raw &amp; Fine Loss (g),{" "}
+                {profile.karigar.capabilities.includes("SETTING") ||
+                profile.summary.totalAdPieces > 0 ||
+                profile.summary.totalKlPieces > 0
+                  ? "AD & KL Weights + Pieces, "
+                  : ""}
+                and Verification Signature lines.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                disabled={printingSheet}
+                onClick={() => setPrintModalOpen(false)}
+                className="px-3 py-1.5 border border-slate-300 rounded-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={printingSheet}
+                onClick={() => void handlePrintKarigarSheet()}
+                className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xs cursor-pointer disabled:opacity-60"
+              >
+                {printingSheet ? "Preparing Photos & Print..." : "Print Sheet"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
