@@ -902,6 +902,22 @@ export async function POST(
       });
     }
 
+    if (action === "REOPEN_COMPLETED_ORDER") {
+      const res = await erpService.reopenCompletedOrder(actor, {
+        orderId,
+        reason: body.reason ? String(body.reason) : undefined,
+        businessDate: body.businessDate,
+        idempotencyKey,
+      });
+      return NextResponse.json({
+        ok: true,
+        status: res.order.status,
+        reopenedWeight: res.reopenedWeight.toFixed(3),
+        reopenedFineWeight: res.reopenedFineWeight.toFixed(3),
+        reopenedLossRecordsCount: res.reopenedLossRecordsCount,
+      });
+    }
+
     if (action === "CANCEL_ORDER") {
       const res = await erpService.cancelOrder(actor, {
         orderId,

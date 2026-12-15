@@ -4519,6 +4519,262 @@ export class ErpDomainService {
     });
   }
 
+  public async reopenCompletedOrder(
+    actor: ActorContext,
+    input: {
+      orderId: string;
+      reason?: string;
+      businessDate?: string | Date;
+      idempotencyKey: string;
+    }
+  ): Promise<{
+    order: OrderEntity;
+    reopenedWeight: Decimal;
+    reopenedFineWeight: Decimal;
+    reopenedLossRecordsCount: number;
+  }> {
+    const validActor = this.assertRole(actor, ["OWNER_ADMIN"]);
+    const reason =
+      input.reason?.trim() || "Reopened completed bag back to production";
+    const businessDate = parseBusinessDate(input.businessDate);
+
+    return this.repo.runInTransaction(async (tx) => {
+      const existingReopenTx = await tx.getJournalTransactionByIdempotencyKey(
+        `reopen_comp_${input.idempotencyKey}`
+      );
+      let order = await tx.getOrderById(
+        validActor.organizationId,
+        input.orderId
+      );
+      if (!order) {
+        throw new NotFoundError(`Order ${input.orderId} not found`);
+      }
+      if (existingReopenTx) {
+        return {
+          order,
+          reopenedWeight: ZERO,
+          reopenedFineWeight: ZERO,
+          reopenedLossRecordsCount: 0,
+        };
+      }
+
+      if (order.status !== "COMPLETED") {
+        throw new ConflictError(
+          `Only COMPLETED orders can be reopened to production (Bag #${order.bagNumber} is ${order.status})`
+        );
+      }
+      if (
+        order.billingStatus === "BILLED" ||
+        order.deliveryStatus === "DELIVERED"
+      ) {
+        throw new ConflictError(
+          `Cannot reopen Bag #${order.bagNumber}: order is already billed or delivered. Edit or cancel the bill instead.`
+        );
+      }
+
+      const [processes, allVisits, movements, lossRecords] = await Promise.all([
+        tx.listOrderProcesses(validActor.organizationId, order.id),
+        tx.listProcessVisits(validActor.organizationId, order.id),
+        tx.listMetalMovements(validActor.organizationId, order.id),
+        tx.listProcessLossRecords(validActor.organizationId, order.id),
+      ]);
+
+      // Block reopening if any karigar loss on this bag has already been recovered, settled, or written off
+      if (lossRecords.length > 0) {
+        const [allocs, writeOffs, makingDeds] = await Promise.all([
+          tx.listRecoveryAllocations(validActor.organizationId, {}),
+          tx.listLossWriteOffs(validActor.organizationId, {}),
+          tx.listMakingDeductionAllocations(validActor.organizationId, {}),
+        ]);
+        const lossIds = new Set(lossRecords.map((l) => l.id));
+        const hasManualWriteOff = writeOffs.some(
+          (w) =>
+            w.status === "ACTIVE" &&
+            lossIds.has(w.processLossRecordId) &&
+            !w.idempotencyKey.startsWith("lf_adj_") &&
+            !w.idempotencyKey.startsWith("noksi_settled_")
+        );
+        const hasActiveSettlement =
+          allocs.some(
+            (a) => a.status === "ACTIVE" && lossIds.has(a.processLossRecordId)
+          ) ||
+          hasManualWriteOff ||
+          makingDeds.some(
+            (m) => aIsActive(m) && lossIds.has(m.processLossRecordId)
+          );
+        function aIsActive(m: MakingDeductionAllocationEntity) {
+          return m.status === "ACTIVE";
+        }
+        if (hasActiveSettlement) {
+          throw new ConflictError(
+            `Cannot reopen Bag #${order.bagNumber}: one or more karigar losses on this order have already been settled, recovered, or written off. Reverse the recovery settlement first.`
+          );
+        }
+      }
+
+      const latestCompletionMov = [...movements]
+        .filter((m) => m.movementType === "FINISHED_GOODS_COMPLETION")
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .pop();
+      const latestClosedVisit = [...allVisits]
+        .filter((v) => v.status === "CLOSED")
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .pop();
+      const fallbackProc =
+        (latestClosedVisit
+          ? processes.find((p) => p.id === latestClosedVisit.orderProcessId)
+          : null) ?? processes[processes.length - 1];
+      const finalKarigarId =
+        latestCompletionMov?.karigarId ??
+        latestClosedVisit?.karigarId ??
+        fallbackProc?.assignedKarigarId;
+      if (!finalKarigarId) {
+        throw new ValidationError(
+          `Cannot reopen Bag #${order.bagNumber}: could not determine the final karigar for custody reversal`
+        );
+      }
+      const finalKarigar = await tx.getKarigarById(
+        validActor.organizationId,
+        finalKarigarId
+      );
+      if (!finalKarigar) {
+        throw new NotFoundError(`Karigar ${finalKarigarId} not found`);
+      }
+
+      const purity = await tx.getPurityById(
+        validActor.organizationId,
+        order.purityId
+      );
+      if (!purity) {
+        throw new NotFoundError(`Purity ${order.purityId} not found`);
+      }
+
+      const finishedNet = roundInternal(order.finishedNetMetalWeight ?? ZERO);
+      const finishedFine = order.finishedFineWeight
+        ? roundInternal(order.finishedFineWeight)
+        : calculateFineEquivalent(finishedNet, order.touchSnapshot);
+
+      const now = new Date();
+      if (finishedNet.gt(ZERO)) {
+        const fgAcct = await this.ensureSystemAccount(
+          tx,
+          validActor.organizationId,
+          `FINISHED_GOODS_${purity.code}`,
+          `Finished Goods - ${purity.displayLabel}`,
+          "FINISHED_GOODS",
+          purity.id,
+          null
+        );
+        if (fgAcct.cachedPhysicalBalance.lt(finishedNet)) {
+          throw new ConflictError(
+            `Cannot reopen Bag #${order.bagNumber}: insufficient Finished Goods balance in ${purity.displayLabel} (available ${fgAcct.cachedPhysicalBalance.toFixed(
+              3
+            )}g, required ${finishedNet.toFixed(3)}g)`
+          );
+        }
+
+        const karigarCustodyAcct = await this.ensureSystemAccount(
+          tx,
+          validActor.organizationId,
+          `KARIGAR_CUSTODY_${finalKarigar.id}`,
+          `Karigar Custody - ${finalKarigar.name} (${finalKarigar.karigarCode})`,
+          "KARIGAR_CUSTODY",
+          null,
+          finalKarigar.id
+        );
+
+        const jtx = await this.postBalancedJournalEntry(tx, {
+          organizationId: validActor.organizationId,
+          actorId: validActor.userId,
+          transactionType: "CONTROLLED_REVERSAL",
+          businessDate,
+          purity,
+          physicalWeight: finishedNet,
+          fineEquivalentWeight: finishedFine,
+          sourceAccount: fgAcct,
+          destinationAccount: karigarCustodyAcct,
+          sourceReference: `BAG-${order.bagNumber}-REOPEN`,
+          reason: `Reopened completed Bag #${order.bagNumber} back to production: ${reason}`,
+          orderId: order.id,
+          orderProcessId:
+            latestCompletionMov?.orderProcessId ?? fallbackProc?.id ?? null,
+          karigarId: finalKarigar.id,
+          idempotencyKey: `reopen_comp_${input.idempotencyKey}`,
+        });
+
+        await tx.createMetalMovement({
+          id: newId("mmov"),
+          organizationId: validActor.organizationId,
+          orderId: order.id,
+          orderProcessId:
+            latestCompletionMov?.orderProcessId ?? fallbackProc?.id ?? null,
+          processVisitId: null,
+          movementType: "REVERSAL",
+          fromProcessType: null,
+          toProcessType: fallbackProc?.processType ?? null,
+          karigarId: finalKarigar.id,
+          businessDate,
+          grossWeight: roundInternal(order.finishedGrossWeight ?? finishedNet),
+          nonGoldWeight: roundInternal(order.finishedStoneWeight ?? ZERO),
+          netMetalWeight: finishedNet,
+          touchSnapshot: order.touchSnapshot,
+          fineEquivalentWeight: finishedFine,
+          journalTransactionId: jtx.id,
+          idempotencyKey: `mmov_reopen_comp_${input.idempotencyKey}`,
+          notes: `Reopened completed order to production: ${reason}`,
+          createdById: validActor.userId,
+          createdAt: now,
+        });
+      }
+
+      let reopenedLossRecordsCount = 0;
+      for (const lr of lossRecords) {
+        if (lr.eligibilityStatus === "ELIGIBLE") {
+          await tx.updateProcessLossRecord({
+            ...lr,
+            eligibilityStatus: "PENDING_ORDER_COMPLETION",
+            eligibleAt: null,
+            updatedAt: now,
+          });
+          reopenedLossRecordsCount++;
+        }
+      }
+
+      const updatedOrder = await tx.updateOrder({
+        ...order,
+        status: "IN_PROCESS",
+        finishedGrossWeight: null,
+        finishedStoneWeight: null,
+        finishedNetMetalWeight: null,
+        finishedFineWeight: null,
+        completedAt: null,
+        completedById: null,
+        updatedAt: now,
+      });
+
+      await tx.createAuditEvent({
+        id: newId("aud"),
+        organizationId: validActor.organizationId,
+        actorId: validActor.userId,
+        entityType: "Order",
+        entityId: order.id,
+        action: "ORDER_REOPENED_FROM_COMPLETED",
+        summary: `Reopened completed Bag #${order.bagNumber} (${finishedNet.toFixed(
+          3
+        )}g net / ${finishedFine.toFixed(3)}g fine moved out of Finished Goods to ${finalKarigar.name}): ${reason}`,
+        metadataJson: null,
+        createdAt: now,
+      });
+
+      return {
+        order: updatedOrder,
+        reopenedWeight: finishedNet,
+        reopenedFineWeight: finishedFine,
+        reopenedLossRecordsCount,
+      };
+    });
+  }
+
   // ==========================================================================
   // 7. CANCELLATION & CORRECTIONS (NO HARD DELETE OF POSTED TRANSACTIONS)
   // ==========================================================================

@@ -775,6 +775,46 @@ function ProductionRegisterContent() {
     }
   }
 
+  async function handleReopenCompletedOrder() {
+    if (!selectedOrderRow || submittingAction) return;
+    if (
+      !window.confirm(
+        `Reopen Bag #${selectedOrderRow.order.bagNumber} from Completed back to Production?\n\nFinished Goods (${selectedOrderRow.order.finishedNetMetalWeight || "0.000"} g) moves back into active production — Admin Stock stays untouched and no duplicate karigar losses are created. You can then use Undo Last Step, Send Back for Repair, or Karat Change before completing again.`
+      )
+    ) {
+      return;
+    }
+    setActionError(null);
+    setActionSuccess(null);
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(
+        `/api/orders/${selectedOrderRow.order.id}/process`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "REOPEN_COMPLETED_ORDER",
+            reason: "Reopened completed bag from Production Register",
+            idempotencyKey: `ui_reopen_comp_${selectedOrderRow.order.id}_${Date.now()}`,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setActionError(data.error || "Failed to reopen completed bag");
+      } else {
+        setActionSuccess(
+          `Bag #${selectedOrderRow.order.bagNumber} reopened to Production (${data.reopenedWeight} g returned from Finished Goods). You can now Undo Last Step, Send Back for Repair, or edit Karat.`
+        );
+        lastSyncedOrderIdRef.current = null;
+        await loadRegister();
+      }
+    } finally {
+      setSubmittingAction(false);
+    }
+  }
+
   async function handleAddStageGold(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedOrderRow || !activeProcessObj || submittingAction) return;
@@ -3587,16 +3627,29 @@ function ProductionRegisterContent() {
                   {selectedOrderRow.order.status === "COMPLETED" &&
                     selectedOrderRow.order.deliveryStatus !== "DELIVERED" &&
                     selectedOrderRow.order.billingStatus !== "BILLED" && (
-                    <div className="p-3 bg-blue-50 border border-blue-300 rounded-xs flex items-center justify-between gap-2">
+                    <div className="p-3 bg-blue-50 border border-blue-300 rounded-xs flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-blue-900">
                         Order Completed — Ready for Billing &amp; Delivery
                       </span>
-                      <a
-                        href={`/billing?customerId=${selectedOrderRow.order.customerId}&orderIds=${selectedOrderRow.order.id}`}
-                        className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xs"
-                      >
-                        Create Bill
-                      </a>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {actor.role === "OWNER_ADMIN" && (
+                          <button
+                            type="button"
+                            disabled={submittingAction}
+                            onClick={() => void handleReopenCompletedOrder()}
+                            className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-950 border border-amber-400 text-xs font-semibold rounded-xs cursor-pointer"
+                            title="Move finished piece out of Finished Goods back into active production so you can Undo Last Step, Repair, or Edit Karat"
+                          >
+                            ↩ Reopen to Production
+                          </button>
+                        )}
+                        <a
+                          href={`/billing?customerId=${selectedOrderRow.order.customerId}&orderIds=${selectedOrderRow.order.id}`}
+                          className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xs"
+                        >
+                          Create Bill
+                        </a>
+                      </div>
                     </div>
                   )}
                 </div>
