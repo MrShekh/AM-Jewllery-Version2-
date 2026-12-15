@@ -14,9 +14,11 @@ import {
   parseBusinessDate,
 } from "../date-and-export";
 import {
+  applyCustomerRepairTag,
   computeOrderLineAmounts,
   getDefaultTemplateConfig,
   ParsedBillTemplate,
+  parseCustomerRepairMeta,
   parseExtraAdminStockWeight,
   parseTemplateEntity,
   renderBillSnapshotHtml,
@@ -144,6 +146,8 @@ export interface CreateOrderInput {
   notes?: string | null;
   adDetailsJson?: string | null;
   selectedProcesses: ProcessType[];
+  isCustomerRepair?: boolean;
+  customerRepairWeight?: DecimalInput | null;
 }
 
 export interface IssueMetalToOrderInput {
@@ -304,6 +308,22 @@ export class ErpDomainService {
       createdAt: now,
       updatedAt: now,
     });
+  }
+
+  private async ensureCustomerRepairInflowAccount(
+    tx: ErpTransactionContext,
+    organizationId: string,
+    purity: PurityEntity
+  ): Promise<StockAccountEntity> {
+    return this.ensureSystemAccount(
+      tx,
+      organizationId,
+      `CUSTOMER_REPAIR_INFLOW_${purity.code}`,
+      `Customer Repair Piece Inflow - ${purity.displayLabel}`,
+      "EXTERNAL_SUPPLIER_INFLOW",
+      purity.id,
+      null
+    );
   }
 
   private async postBalancedJournalEntry(
@@ -1145,15 +1165,35 @@ export class ErpDomainService {
 
     const orderDate = parseBusinessDate(input.orderDate);
     const dueDate = input.dueDate ? parseBusinessDate(input.dueDate) : null;
+    const isCustomerRepair = Boolean(input.isCustomerRepair);
+    let repairWeightNumber: number | null = null;
+    if (
+      input.customerRepairWeight !== null &&
+      input.customerRepairWeight !== undefined &&
+      String(input.customerRepairWeight).trim() !== ""
+    ) {
+      const dec = toDecimal(input.customerRepairWeight);
+      if (dec.lte(ZERO)) {
+        throw new ValidationError(
+          "Customer repair piece weight must be greater than zero"
+        );
+      }
+      repairWeightNumber = roundInternal(dec).toNumber();
+    }
     const rawTargetWeightStr =
       input.targetWeight !== null && input.targetWeight !== undefined
         ? String(input.targetWeight).trim()
+        : isCustomerRepair && repairWeightNumber !== null
+        ? repairWeightNumber.toFixed(3)
         : "";
     const targetWeightText = rawTargetWeightStr || null;
     const targetWeight =
       rawTargetWeightStr && /^\d+(\.\d+)?$/.test(rawTargetWeightStr)
         ? roundInternal(rawTargetWeightStr)
         : null;
+    const formattedNotes = isCustomerRepair
+      ? applyCustomerRepairTag(input.notes, true, repairWeightNumber)
+      : input.notes?.trim() || null;
 
     return this.repo.runInTransaction(async (tx) => {
       const dupBag = await tx.getOrderByBagNumber(
@@ -1201,7 +1241,7 @@ export class ErpDomainService {
         size: input.size?.trim() || null,
         orderDate,
         dueDate,
-        notes: input.notes?.trim() || null,
+        notes: formattedNotes,
         adDetailsJson: input.adDetailsJson ?? null,
         status: "CREATED",
         initialIssuedMetalWeight: ZERO,
@@ -1420,57 +1460,124 @@ export class ErpDomainService {
             );
             const businessDate = parseBusinessDate(new Date());
             const ts = Date.now();
+            const repairMeta = parseCustomerRepairMeta(order.notes);
+            const custRepairIssued =
+              repairMeta.isCustomerRepair && repairMeta.customerPieceWeight
+                ? roundInternal(repairMeta.customerPieceWeight)
+                : ZERO;
+            const custPart =
+              custRepairIssued.gt(ZERO) && netIssued.gt(ZERO)
+                ? Decimal.min(netIssued, custRepairIssued)
+                : ZERO;
+            const adminPart = roundInternal(netIssued.sub(custPart));
 
             if (netIssued.gt(ZERO)) {
-              if (newPoolAcct.cachedPhysicalBalance.lt(netIssued)) {
+              if (
+                adminPart.gt(ZERO) &&
+                newPoolAcct.cachedPhysicalBalance.lt(adminPart)
+              ) {
                 throw new ValidationError(
                   `Insufficient ${purity.displayLabel} stock (${newPoolAcct.cachedPhysicalBalance.toFixed(
                     3
-                  )}g available, need ${netIssued.toFixed(
+                  )}g available, need ${adminPart.toFixed(
                     3
                   )}g). Convert or add ${purity.displayLabel} stock first before changing karat.`
                 );
               }
-              const oldIssuedFine = calculateFineEquivalent(
-                netIssued,
-                oldPurity.touchPercent
-              );
-              const newIssuedFine = calculateFineEquivalent(
-                netIssued,
-                purity.touchPercent
-              );
-              await this.postBalancedJournalEntry(tx, {
-                organizationId: validActor.organizationId,
-                actorId: validActor.userId,
-                transactionType: "PURITY_CONVERSION",
-                businessDate,
-                purity: oldPurity,
-                physicalWeight: netIssued,
-                fineEquivalentWeight: oldIssuedFine,
-                sourceAccount: custodyAcct,
-                destinationAccount: oldPoolAcct,
-                sourceReference: `BAG-${order.bagNumber}`,
-                reason: `Karat change (${oldPurity.displayLabel} -> ${purity.displayLabel}): return issued metal to ${oldPurity.displayLabel}`,
-                orderId: order.id,
-                karigarId: refKarigar.id,
-                idempotencyKey: `karat_chg_ret_${order.id}_${ts}`,
-              });
-              await this.postBalancedJournalEntry(tx, {
-                organizationId: validActor.organizationId,
-                actorId: validActor.userId,
-                transactionType: "PURITY_CONVERSION",
-                businessDate,
-                purity,
-                physicalWeight: netIssued,
-                fineEquivalentWeight: newIssuedFine,
-                sourceAccount: newPoolAcct,
-                destinationAccount: custodyAcct,
-                sourceReference: `BAG-${order.bagNumber}`,
-                reason: `Karat change (${oldPurity.displayLabel} -> ${purity.displayLabel}): re-issue metal from ${purity.displayLabel}`,
-                orderId: order.id,
-                karigarId: refKarigar.id,
-                idempotencyKey: `karat_chg_iss_${order.id}_${ts}`,
-              });
+              if (custPart.gt(ZERO)) {
+                const oldCustInflow = await this.ensureCustomerRepairInflowAccount(
+                  tx,
+                  validActor.organizationId,
+                  oldPurity
+                );
+                const newCustInflow = await this.ensureCustomerRepairInflowAccount(
+                  tx,
+                  validActor.organizationId,
+                  purity
+                );
+                const oldCustFine = calculateFineEquivalent(
+                  custPart,
+                  oldPurity.touchPercent
+                );
+                const newCustFine = calculateFineEquivalent(
+                  custPart,
+                  purity.touchPercent
+                );
+                await this.postBalancedJournalEntry(tx, {
+                  organizationId: validActor.organizationId,
+                  actorId: validActor.userId,
+                  transactionType: "PURITY_CONVERSION",
+                  businessDate,
+                  purity: oldPurity,
+                  physicalWeight: custPart,
+                  fineEquivalentWeight: oldCustFine,
+                  sourceAccount: custodyAcct,
+                  destinationAccount: oldCustInflow,
+                  sourceReference: `BAG-${order.bagNumber}`,
+                  reason: `Karat change (${oldPurity.displayLabel} -> ${purity.displayLabel}): return customer repair piece to ${oldPurity.displayLabel} inflow`,
+                  orderId: order.id,
+                  karigarId: refKarigar.id,
+                  idempotencyKey: `karat_chg_cust_ret_${order.id}_${ts}`,
+                });
+                await this.postBalancedJournalEntry(tx, {
+                  organizationId: validActor.organizationId,
+                  actorId: validActor.userId,
+                  transactionType: "PURITY_CONVERSION",
+                  businessDate,
+                  purity,
+                  physicalWeight: custPart,
+                  fineEquivalentWeight: newCustFine,
+                  sourceAccount: newCustInflow,
+                  destinationAccount: custodyAcct,
+                  sourceReference: `BAG-${order.bagNumber}`,
+                  reason: `Karat change (${oldPurity.displayLabel} -> ${purity.displayLabel}): re-issue customer repair piece at ${purity.displayLabel}`,
+                  orderId: order.id,
+                  karigarId: refKarigar.id,
+                  idempotencyKey: `karat_chg_cust_iss_${order.id}_${ts}`,
+                });
+              }
+              if (adminPart.gt(ZERO)) {
+                const oldIssuedFine = calculateFineEquivalent(
+                  adminPart,
+                  oldPurity.touchPercent
+                );
+                const newIssuedFine = calculateFineEquivalent(
+                  adminPart,
+                  purity.touchPercent
+                );
+                await this.postBalancedJournalEntry(tx, {
+                  organizationId: validActor.organizationId,
+                  actorId: validActor.userId,
+                  transactionType: "PURITY_CONVERSION",
+                  businessDate,
+                  purity: oldPurity,
+                  physicalWeight: adminPart,
+                  fineEquivalentWeight: oldIssuedFine,
+                  sourceAccount: custodyAcct,
+                  destinationAccount: oldPoolAcct,
+                  sourceReference: `BAG-${order.bagNumber}`,
+                  reason: `Karat change (${oldPurity.displayLabel} -> ${purity.displayLabel}): return issued metal to ${oldPurity.displayLabel}`,
+                  orderId: order.id,
+                  karigarId: refKarigar.id,
+                  idempotencyKey: `karat_chg_ret_${order.id}_${ts}`,
+                });
+                await this.postBalancedJournalEntry(tx, {
+                  organizationId: validActor.organizationId,
+                  actorId: validActor.userId,
+                  transactionType: "PURITY_CONVERSION",
+                  businessDate,
+                  purity,
+                  physicalWeight: adminPart,
+                  fineEquivalentWeight: newIssuedFine,
+                  sourceAccount: newPoolAcct,
+                  destinationAccount: custodyAcct,
+                  sourceReference: `BAG-${order.bagNumber}`,
+                  reason: `Karat change (${oldPurity.displayLabel} -> ${purity.displayLabel}): re-issue metal from ${purity.displayLabel}`,
+                  orderId: order.id,
+                  karigarId: refKarigar.id,
+                  idempotencyKey: `karat_chg_iss_${order.id}_${ts}`,
+                });
+              }
             }
 
             if (order.totalRawLossWeight.gt(ZERO)) {
@@ -1612,8 +1719,18 @@ export class ErpDomainService {
             : input.dueDate
             ? parseBusinessDate(input.dueDate)
             : null,
-        notes:
-          input.notes !== undefined ? input.notes?.trim() || null : order.notes,
+        notes: (() => {
+          const existingRepairMeta = parseCustomerRepairMeta(order.notes);
+          if (input.notes === undefined) return order.notes;
+          if (existingRepairMeta.isCustomerRepair) {
+            return applyCustomerRepairTag(
+              input.notes,
+              true,
+              existingRepairMeta.customerPieceWeight
+            );
+          }
+          return input.notes?.trim() || null;
+        })(),
         photoUrl:
           input.photoUrl !== undefined ? input.photoUrl || null : order.photoUrl,
         adDetailsJson:
@@ -1731,20 +1848,33 @@ export class ErpDomainService {
         );
       }
 
-      const adminPoolAcct = await this.ensureSystemAccount(
-        tx,
-        validActor.organizationId,
-        `ADMIN_POOL_${purity.code}`,
-        `Admin Stock Pool - ${purity.displayLabel}`,
-        "ADMIN_KARAT_POOL",
-        purity.id,
-        null
-      );
+      const isCustomerRepairInitial =
+        parseCustomerRepairMeta(order.notes).isCustomerRepair &&
+        order.initialIssuedMetalWeight.isZero();
 
-      // Rule 6: Prevent unapproved negative stock & concurrent overspend
-      if (adminPoolAcct.cachedPhysicalBalance.lt(metalWeight)) {
+      const sourceAccount = isCustomerRepairInitial
+        ? await this.ensureCustomerRepairInflowAccount(
+            tx,
+            validActor.organizationId,
+            purity
+          )
+        : await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `ADMIN_POOL_${purity.code}`,
+            `Admin Stock Pool - ${purity.displayLabel}`,
+            "ADMIN_KARAT_POOL",
+            purity.id,
+            null
+          );
+
+      // Rule 6: Prevent unapproved negative stock & concurrent overspend (not applicable for customer's own repair piece)
+      if (
+        !isCustomerRepairInitial &&
+        sourceAccount.cachedPhysicalBalance.lt(metalWeight)
+      ) {
         throw new ValidationError(
-          `Insufficient stock in ${purity.displayLabel}: available ${adminPoolAcct.cachedPhysicalBalance.toFixed(
+          `Insufficient stock in ${purity.displayLabel}: available ${sourceAccount.cachedPhysicalBalance.toFixed(
             3
           )}g, requested ${metalWeight.toFixed(3)}g`
         );
@@ -1773,10 +1903,12 @@ export class ErpDomainService {
         purity,
         physicalWeight: metalWeight,
         fineEquivalentWeight: fineWeight,
-        sourceAccount: adminPoolAcct,
+        sourceAccount,
         destinationAccount: karigarCustodyAcct,
         sourceReference: `BAG-${order.bagNumber}`,
-        reason: `Issued ${metalWeight.toFixed(3)}g to Bag #${order.bagNumber} (${firstProcess.processType})`,
+        reason: isCustomerRepairInitial
+          ? `Customer Repair Piece Inflow ${metalWeight.toFixed(3)}g to Bag #${order.bagNumber} (${firstProcess.processType}) — Admin Stock untouched`
+          : `Issued ${metalWeight.toFixed(3)}g to Bag #${order.bagNumber} (${firstProcess.processType})`,
         orderId: order.id,
         orderProcessId: firstProcess.id,
         karigarId: karigar.id,
@@ -1802,7 +1934,9 @@ export class ErpDomainService {
         fineEquivalentWeight: fineWeight,
         journalTransactionId: jtx.id,
         idempotencyKey: input.idempotencyKey,
-        notes: input.notes ?? null,
+        notes: isCustomerRepairInitial
+          ? `[CUSTOMER_REPAIR_INFLOW] ${input.notes || "Customer repair piece received"}`
+          : input.notes ?? null,
         createdById: validActor.userId,
         createdAt: now,
       });
@@ -1828,6 +1962,9 @@ export class ErpDomainService {
       const updatedOrder = await tx.updateOrder({
         ...order,
         status: "IN_PROCESS",
+        notes: isCustomerRepairInitial
+          ? applyCustomerRepairTag(order.notes, true, metalWeight.toNumber())
+          : order.notes,
         initialIssuedMetalWeight: roundInternal(
           order.initialIssuedMetalWeight.add(metalWeight)
         ),
@@ -1960,24 +2097,6 @@ export class ErpDomainService {
         throw new NotFoundError(`Purity ${order.purityId} not found`);
       }
 
-      const adminPoolAcct = await this.ensureSystemAccount(
-        tx,
-        validActor.organizationId,
-        `ADMIN_POOL_${purity.code}`,
-        `Admin Stock Pool - ${purity.displayLabel}`,
-        "ADMIN_KARAT_POOL",
-        purity.id,
-        null
-      );
-
-      if (adminPoolAcct.cachedPhysicalBalance.lt(additionalWeight)) {
-        throw new ValidationError(
-          `Insufficient stock in ${purity.displayLabel} (${order.touchSnapshot}%): available ${adminPoolAcct.cachedPhysicalBalance.toFixed(
-            3
-          )}g, requested ${additionalWeight.toFixed(3)}g`
-        );
-      }
-
       // Compute cumulative valid Filing IN from all posted non-reversed issue movements
       const [orderMovements, orgJtxs] = await Promise.all([
         tx.listMetalMovements(validActor.organizationId, order.id),
@@ -2011,6 +2130,38 @@ export class ErpDomainService {
       }
 
       const isInitialIssue = priorValidIssued.isZero();
+      const isCustomerRepairInitial =
+        isInitialIssue &&
+        parseCustomerRepairMeta(order.notes).isCustomerRepair &&
+        order.initialIssuedMetalWeight.isZero();
+
+      const sourceAccount = isCustomerRepairInitial
+        ? await this.ensureCustomerRepairInflowAccount(
+            tx,
+            validActor.organizationId,
+            purity
+          )
+        : await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `ADMIN_POOL_${purity.code}`,
+            `Admin Stock Pool - ${purity.displayLabel}`,
+            "ADMIN_KARAT_POOL",
+            purity.id,
+            null
+          );
+
+      if (
+        !isCustomerRepairInitial &&
+        sourceAccount.cachedPhysicalBalance.lt(additionalWeight)
+      ) {
+        throw new ValidationError(
+          `Insufficient stock in ${purity.displayLabel} (${order.touchSnapshot}%): available ${sourceAccount.cachedPhysicalBalance.toFixed(
+            3
+          )}g, requested ${additionalWeight.toFixed(3)}g`
+        );
+      }
+
       const movementType = isInitialIssue
         ? "ADMIN_ISSUE_TO_ORDER"
         : "ADDITIONAL_ADMIN_ISSUE";
@@ -2041,10 +2192,12 @@ export class ErpDomainService {
         purity,
         physicalWeight: additionalWeight,
         fineEquivalentWeight: fineWeight,
-        sourceAccount: adminPoolAcct,
+        sourceAccount,
         destinationAccount: karigarCustodyAcct,
         sourceReference: `BAG-${order.bagNumber}`,
-        reason: isInitialIssue
+        reason: isCustomerRepairInitial
+          ? `Customer Repair Piece Inflow ${additionalWeight.toFixed(3)}g to Bag #${order.bagNumber} (FILING) — Admin Stock untouched`
+          : isInitialIssue
           ? `Initial Filing issue ${additionalWeight.toFixed(3)}g to Bag #${order.bagNumber}`
           : `Additional Filing issue +${additionalWeight.toFixed(3)}g to Bag #${order.bagNumber} (Cumulative Filing IN: ${cumulativeFilingIn.toFixed(3)}g)`,
         orderId: order.id,
@@ -2072,7 +2225,9 @@ export class ErpDomainService {
         fineEquivalentWeight: fineWeight,
         journalTransactionId: jtx.id,
         idempotencyKey: input.idempotencyKey,
-        notes: input.notes?.trim() || null,
+        notes: isCustomerRepairInitial
+          ? `[CUSTOMER_REPAIR_INFLOW] ${input.notes?.trim() || "Customer repair piece received"}`
+          : input.notes?.trim() || null,
         createdById: validActor.userId,
         createdAt: now,
       });
@@ -2101,6 +2256,13 @@ export class ErpDomainService {
       const updatedOrder = await tx.updateOrder({
         ...order,
         status: "IN_PROCESS",
+        notes: isCustomerRepairInitial
+          ? applyCustomerRepairTag(
+              order.notes,
+              true,
+              additionalWeight.toNumber()
+            )
+          : order.notes,
         initialIssuedMetalWeight: roundInternal(
           order.initialIssuedMetalWeight.add(additionalWeight)
         ),
@@ -2226,24 +2388,36 @@ export class ErpDomainService {
 
       const now = new Date();
 
-      // Case 1: First process with no metal issued yet -> issue from Admin Stock
+      // Case 1: First process with no metal issued yet -> issue from Admin Stock (or Customer Repair Inflow)
       if (procIndex === 0 && currentProc.issuedMetalWeight.isZero()) {
         const grossIn = roundInternal(input.grossInWeight ?? ZERO);
         if (grossIn.lte(ZERO)) {
           throw new ValidationError("IN weight must be greater than zero");
         }
-        const adminPoolAcct = await this.ensureSystemAccount(
-          tx,
-          validActor.organizationId,
-          `ADMIN_POOL_${purity.code}`,
-          `Admin Stock Pool - ${purity.displayLabel}`,
-          "ADMIN_KARAT_POOL",
-          purity.id,
-          null
-        );
-        if (adminPoolAcct.cachedPhysicalBalance.lt(grossIn)) {
+        const isCustomerRepairInitial =
+          parseCustomerRepairMeta(order.notes).isCustomerRepair &&
+          order.initialIssuedMetalWeight.isZero();
+        const sourceAccount = isCustomerRepairInitial
+          ? await this.ensureCustomerRepairInflowAccount(
+              tx,
+              validActor.organizationId,
+              purity
+            )
+          : await this.ensureSystemAccount(
+              tx,
+              validActor.organizationId,
+              `ADMIN_POOL_${purity.code}`,
+              `Admin Stock Pool - ${purity.displayLabel}`,
+              "ADMIN_KARAT_POOL",
+              purity.id,
+              null
+            );
+        if (
+          !isCustomerRepairInitial &&
+          sourceAccount.cachedPhysicalBalance.lt(grossIn)
+        ) {
           throw new ValidationError(
-            `Insufficient stock in ${purity.displayLabel}: available ${adminPoolAcct.cachedPhysicalBalance.toFixed(
+            `Insufficient stock in ${purity.displayLabel}: available ${sourceAccount.cachedPhysicalBalance.toFixed(
               3
             )}g, requested ${grossIn.toFixed(3)}g`
           );
@@ -2269,10 +2443,12 @@ export class ErpDomainService {
           purity,
           physicalWeight: grossIn,
           fineEquivalentWeight: fineWeight,
-          sourceAccount: adminPoolAcct,
+          sourceAccount,
           destinationAccount: karigarCustodyAcct,
           sourceReference: `BAG-${order.bagNumber}`,
-          reason: `Issued ${grossIn.toFixed(3)}g to Bag #${order.bagNumber} (${currentProc.processType})`,
+          reason: isCustomerRepairInitial
+            ? `Customer Repair Piece Inflow ${grossIn.toFixed(3)}g to Bag #${order.bagNumber} (${currentProc.processType}) — Admin Stock untouched`
+            : `Issued ${grossIn.toFixed(3)}g to Bag #${order.bagNumber} (${currentProc.processType})`,
           orderId: order.id,
           orderProcessId: currentProc.id,
           karigarId: karigar.id,
@@ -2297,7 +2473,9 @@ export class ErpDomainService {
           fineEquivalentWeight: fineWeight,
           journalTransactionId: jtx.id,
           idempotencyKey: input.idempotencyKey,
-          notes: input.notes ?? "Given work to karigar",
+          notes: isCustomerRepairInitial
+            ? `[CUSTOMER_REPAIR_INFLOW] ${input.notes ?? "Customer repair piece given to karigar"}`
+            : input.notes ?? "Given work to karigar",
           createdById: validActor.userId,
           createdAt: now,
         });
@@ -2314,6 +2492,9 @@ export class ErpDomainService {
         order = await tx.updateOrder({
           ...order,
           status: "IN_PROCESS",
+          notes: isCustomerRepairInitial
+            ? applyCustomerRepairTag(order.notes, true, grossIn.toNumber())
+            : order.notes,
           initialIssuedMetalWeight: roundInternal(
             order.initialIssuedMetalWeight.add(grossIn)
           ),
@@ -2594,18 +2775,30 @@ export class ErpDomainService {
       // automatically issue metalIn from Admin Stock so single-step entry works seamlessly!
       let activeOrder = order;
       if (procIndex === 0 && currentProc.issuedMetalWeight.isZero()) {
-        const adminPoolAcct = await this.ensureSystemAccount(
-          tx,
-          validActor.organizationId,
-          `ADMIN_POOL_${purity.code}`,
-          `Admin Stock Pool - ${purity.displayLabel}`,
-          "ADMIN_KARAT_POOL",
-          purity.id,
-          null
-        );
-        if (adminPoolAcct.cachedPhysicalBalance.lt(metalIn)) {
+        const isCustomerRepairInitial =
+          parseCustomerRepairMeta(activeOrder.notes).isCustomerRepair &&
+          activeOrder.initialIssuedMetalWeight.isZero();
+        const sourceAccount = isCustomerRepairInitial
+          ? await this.ensureCustomerRepairInflowAccount(
+              tx,
+              validActor.organizationId,
+              purity
+            )
+          : await this.ensureSystemAccount(
+              tx,
+              validActor.organizationId,
+              `ADMIN_POOL_${purity.code}`,
+              `Admin Stock Pool - ${purity.displayLabel}`,
+              "ADMIN_KARAT_POOL",
+              purity.id,
+              null
+            );
+        if (
+          !isCustomerRepairInitial &&
+          sourceAccount.cachedPhysicalBalance.lt(metalIn)
+        ) {
           throw new ValidationError(
-            `Insufficient stock in ${purity.displayLabel}: available ${adminPoolAcct.cachedPhysicalBalance.toFixed(
+            `Insufficient stock in ${purity.displayLabel}: available ${sourceAccount.cachedPhysicalBalance.toFixed(
               3
             )}g, required ${metalIn.toFixed(3)}g`
           );
@@ -2628,10 +2821,12 @@ export class ErpDomainService {
           purity,
           physicalWeight: metalIn,
           fineEquivalentWeight: issueFine,
-          sourceAccount: adminPoolAcct,
+          sourceAccount,
           destinationAccount: karigarCustodyAcct,
           sourceReference: `BAG-${order.bagNumber}`,
-          reason: `Issued ${metalIn.toFixed(3)}g to Bag #${order.bagNumber} (${currentProc.processType})`,
+          reason: isCustomerRepairInitial
+            ? `Customer Repair Piece Inflow ${metalIn.toFixed(3)}g to Bag #${order.bagNumber} (${currentProc.processType}) — Admin Stock untouched`
+            : `Issued ${metalIn.toFixed(3)}g to Bag #${order.bagNumber} (${currentProc.processType})`,
           orderId: order.id,
           orderProcessId: currentProc.id,
           karigarId: karigar.id,
@@ -2656,7 +2851,9 @@ export class ErpDomainService {
           fineEquivalentWeight: issueFine,
           journalTransactionId: issueJtx.id,
           idempotencyKey: `mmov_issue_${input.idempotencyKey}`,
-          notes: "Issued from Admin Stock",
+          notes: isCustomerRepairInitial
+            ? "[CUSTOMER_REPAIR_INFLOW] Customer repair piece received"
+            : "Issued from Admin Stock",
           createdById: validActor.userId,
           createdAt: new Date(),
         });
@@ -2674,6 +2871,13 @@ export class ErpDomainService {
         activeOrder = await tx.updateOrder({
           ...activeOrder,
           status: "IN_PROCESS",
+          notes: isCustomerRepairInitial
+            ? applyCustomerRepairTag(
+                activeOrder.notes,
+                true,
+                metalIn.toNumber()
+              )
+            : activeOrder.notes,
           initialIssuedMetalWeight: roundInternal(
             activeOrder.initialIssuedMetalWeight.add(metalIn)
           ),
@@ -4483,10 +4687,153 @@ export class ErpDomainService {
         }
       }
 
+      const repairMeta = parseCustomerRepairMeta(order.notes);
+      let remainingCustomerRepairToReturn =
+        repairMeta.isCustomerRepair && repairMeta.customerPieceWeight
+          ? roundInternal(repairMeta.customerPieceWeight)
+          : ZERO;
+      const customerRepairInflowAcct = remainingCustomerRepairToReturn.gt(ZERO)
+        ? await this.ensureCustomerRepairInflowAccount(
+            tx,
+            validActor.organizationId,
+            purity
+          )
+        : null;
+
       const now = new Date();
       let rolledBackPhysical = ZERO;
       let rolledBackFine = ZERO;
       let rolledBackCustody = ZERO;
+
+      const postRollbackSplit = async (params: {
+        sourceAccount: StockAccountEntity;
+        weight: Decimal;
+        fine: Decimal;
+        transactionType: JournalTransactionType;
+        movementType: MetalMovementEntity["movementType"];
+        sourceReference: string;
+        reasonText: string;
+        movNotes: string;
+        orderProcessId: string | null;
+        processVisitId: string | null;
+        fromProcessType: ProcessType | null;
+        karigarId: string | null;
+        idempPrefix: string;
+        movIdempPrefix: string;
+      }) => {
+        const toCustInflow =
+          remainingCustomerRepairToReturn.gt(ZERO) && customerRepairInflowAcct
+            ? Decimal.min(params.weight, remainingCustomerRepairToReturn)
+            : ZERO;
+        const toAdmin = roundInternal(params.weight.sub(toCustInflow));
+
+        if (toCustInflow.gt(ZERO) && customerRepairInflowAcct) {
+          const custFine = toAdmin.isZero()
+            ? params.fine
+            : calculateFineEquivalent(toCustInflow, order.touchSnapshot);
+          const custJtx = await this.postBalancedJournalEntry(tx, {
+            organizationId: validActor.organizationId,
+            actorId: validActor.userId,
+            transactionType: params.transactionType,
+            businessDate,
+            purity,
+            physicalWeight: toCustInflow,
+            fineEquivalentWeight: custFine,
+            sourceAccount: params.sourceAccount,
+            destinationAccount: customerRepairInflowAcct,
+            sourceReference: `${params.sourceReference}-CR`,
+            reason: `${params.reasonText} [Customer Repair Piece Reversed]`,
+            orderId: order.id,
+            orderProcessId: params.orderProcessId,
+            processVisitId: params.processVisitId,
+            karigarId: params.karigarId,
+            idempotencyKey: `${params.idempPrefix}_cust`,
+          });
+
+          await tx.createMetalMovement({
+            id: newId("mmov"),
+            organizationId: validActor.organizationId,
+            orderId: order.id,
+            orderProcessId: params.orderProcessId,
+            processVisitId: params.processVisitId,
+            movementType: "REVERSAL",
+            fromProcessType: params.fromProcessType,
+            toProcessType: null,
+            karigarId: params.karigarId,
+            businessDate,
+            grossWeight: toCustInflow,
+            nonGoldWeight: ZERO,
+            netMetalWeight: toCustInflow,
+            touchSnapshot: order.touchSnapshot,
+            fineEquivalentWeight: custFine,
+            journalTransactionId: custJtx.id,
+            idempotencyKey: `${params.movIdempPrefix}_cust`,
+            notes: `[CUSTOMER_REPAIR_REVERSAL] ${params.movNotes}`,
+            createdById: validActor.userId,
+            createdAt: now,
+          });
+
+          remainingCustomerRepairToReturn = roundInternal(
+            remainingCustomerRepairToReturn.sub(toCustInflow)
+          );
+          rolledBackPhysical = roundInternal(rolledBackPhysical.add(toCustInflow));
+          rolledBackFine = roundInternal(rolledBackFine.add(custFine));
+        }
+
+        if (toAdmin.gt(ZERO)) {
+          const adminFine = toCustInflow.isZero()
+            ? params.fine
+            : roundInternal(
+                params.fine.sub(
+                  calculateFineEquivalent(toCustInflow, order.touchSnapshot)
+                )
+              );
+          const jtx = await this.postBalancedJournalEntry(tx, {
+            organizationId: validActor.organizationId,
+            actorId: validActor.userId,
+            transactionType: params.transactionType,
+            businessDate,
+            purity,
+            physicalWeight: toAdmin,
+            fineEquivalentWeight: adminFine,
+            sourceAccount: params.sourceAccount,
+            destinationAccount: adminPoolAcct,
+            sourceReference: params.sourceReference,
+            reason: params.reasonText,
+            orderId: order.id,
+            orderProcessId: params.orderProcessId,
+            processVisitId: params.processVisitId,
+            karigarId: params.karigarId,
+            idempotencyKey: params.idempPrefix,
+          });
+
+          await tx.createMetalMovement({
+            id: newId("mmov"),
+            organizationId: validActor.organizationId,
+            orderId: order.id,
+            orderProcessId: params.orderProcessId,
+            processVisitId: params.processVisitId,
+            movementType: params.movementType,
+            fromProcessType: params.fromProcessType,
+            toProcessType: null,
+            karigarId: params.karigarId,
+            businessDate,
+            grossWeight: toAdmin,
+            nonGoldWeight: ZERO,
+            netMetalWeight: toAdmin,
+            touchSnapshot: order.touchSnapshot,
+            fineEquivalentWeight: adminFine,
+            journalTransactionId: jtx.id,
+            idempotencyKey: params.movIdempPrefix,
+            notes: params.movNotes,
+            createdById: validActor.userId,
+            createdAt: now,
+          });
+
+          rolledBackPhysical = roundInternal(rolledBackPhysical.add(toAdmin));
+          rolledBackFine = roundInternal(rolledBackFine.add(adminFine));
+        }
+      };
 
       // 1. Roll back any gold sitting in Karigar Custody on this order's processes
       for (let i = 0; i < processes.length; i++) {
@@ -4507,45 +4854,21 @@ export class ErpDomainService {
             proc.assignedKarigarId
           );
 
-          const jtx = await this.postBalancedJournalEntry(tx, {
-            organizationId: validActor.organizationId,
-            actorId: validActor.userId,
-            transactionType: "CONTROLLED_REVERSAL",
-            businessDate,
-            purity,
-            physicalWeight: custWeight,
-            fineEquivalentWeight: custFine,
+          await postRollbackSplit({
             sourceAccount: karigarAcct,
-            destinationAccount: adminPoolAcct,
+            weight: custWeight,
+            fine: custFine,
+            transactionType: "CONTROLLED_REVERSAL",
+            movementType: "RETURN_TO_ADMIN_STOCK",
             sourceReference: `DEL-BAG-${order.bagNumber}-CUST-${i}`,
-            reason: `Order Delete Rollback (Custody) for Bag #${order.bagNumber} (${proc.processType}): ${reason}`,
-            orderId: order.id,
-            orderProcessId: proc.id,
-            karigarId: proc.assignedKarigarId,
-            idempotencyKey: `del_cust_${input.idempotencyKey}_${proc.id}`,
-          });
-
-          await tx.createMetalMovement({
-            id: newId("mmov"),
-            organizationId: validActor.organizationId,
-            orderId: order.id,
+            reasonText: `Order Delete Rollback (Custody) for Bag #${order.bagNumber} (${proc.processType}): ${reason}`,
+            movNotes: `Rolled back custody on order delete: ${reason}`,
             orderProcessId: proc.id,
             processVisitId: null,
-            movementType: "RETURN_TO_ADMIN_STOCK",
             fromProcessType: proc.processType,
-            toProcessType: null,
             karigarId: proc.assignedKarigarId,
-            businessDate,
-            grossWeight: custWeight,
-            nonGoldWeight: ZERO,
-            netMetalWeight: custWeight,
-            touchSnapshot: order.touchSnapshot,
-            fineEquivalentWeight: custFine,
-            journalTransactionId: jtx.id,
-            idempotencyKey: `del_mmov_cust_${input.idempotencyKey}_${proc.id}`,
-            notes: `Rolled back custody on order delete: ${reason}`,
-            createdById: validActor.userId,
-            createdAt: now,
+            idempPrefix: `del_cust_${input.idempotencyKey}_${proc.id}`,
+            movIdempPrefix: `del_mmov_cust_${input.idempotencyKey}_${proc.id}`,
           });
 
           await tx.updateOrderProcess({
@@ -4554,8 +4877,6 @@ export class ErpDomainService {
             updatedAt: now,
           });
 
-          rolledBackPhysical = roundInternal(rolledBackPhysical.add(custWeight));
-          rolledBackFine = roundInternal(rolledBackFine.add(custFine));
           rolledBackCustody = roundInternal(rolledBackCustody.add(custWeight));
         }
       }
@@ -4590,49 +4911,22 @@ export class ErpDomainService {
             lastProc.assignedKarigarId
           );
 
-          const jtx = await this.postBalancedJournalEntry(tx, {
-            organizationId: validActor.organizationId,
-            actorId: validActor.userId,
-            transactionType: "CONTROLLED_REVERSAL",
-            businessDate,
-            purity,
-            physicalWeight: awaitingWeight,
-            fineEquivalentWeight: awaitingFine,
+          await postRollbackSplit({
             sourceAccount: karigarAcct,
-            destinationAccount: adminPoolAcct,
+            weight: awaitingWeight,
+            fine: awaitingFine,
+            transactionType: "CONTROLLED_REVERSAL",
+            movementType: "RETURN_TO_ADMIN_STOCK",
             sourceReference: `DEL-BAG-${order.bagNumber}-AWAIT-FG`,
-            reason: `Order Delete Rollback (Awaiting Completion) for Bag #${order.bagNumber} (${lastProc.processType}): ${reason}`,
-            orderId: order.id,
-            orderProcessId: lastProc.id,
-            karigarId: lastProc.assignedKarigarId,
-            idempotencyKey: `del_await_${input.idempotencyKey}_${lastProc.id}`,
-          });
-
-          await tx.createMetalMovement({
-            id: newId("mmov"),
-            organizationId: validActor.organizationId,
-            orderId: order.id,
+            reasonText: `Order Delete Rollback (Awaiting Completion) for Bag #${order.bagNumber} (${lastProc.processType}): ${reason}`,
+            movNotes: `Rolled back awaiting-completion metal on order delete: ${reason}`,
             orderProcessId: lastProc.id,
             processVisitId: null,
-            movementType: "RETURN_TO_ADMIN_STOCK",
             fromProcessType: lastProc.processType,
-            toProcessType: null,
             karigarId: lastProc.assignedKarigarId,
-            businessDate,
-            grossWeight: awaitingWeight,
-            nonGoldWeight: ZERO,
-            netMetalWeight: awaitingWeight,
-            touchSnapshot: order.touchSnapshot,
-            fineEquivalentWeight: awaitingFine,
-            journalTransactionId: jtx.id,
-            idempotencyKey: `del_mmov_await_${input.idempotencyKey}_${lastProc.id}`,
-            notes: `Rolled back awaiting-completion metal on order delete: ${reason}`,
-            createdById: validActor.userId,
-            createdAt: now,
+            idempPrefix: `del_await_${input.idempotencyKey}_${lastProc.id}`,
+            movIdempPrefix: `del_mmov_await_${input.idempotencyKey}_${lastProc.id}`,
           });
-
-          rolledBackPhysical = roundInternal(rolledBackPhysical.add(awaitingWeight));
-          rolledBackFine = roundInternal(rolledBackFine.add(awaitingFine));
         }
       }
 
@@ -4656,47 +4950,22 @@ export class ErpDomainService {
           null
         );
 
-        const jtx = await this.postBalancedJournalEntry(tx, {
-          organizationId: validActor.organizationId,
-          actorId: validActor.userId,
-          transactionType: "CONTROLLED_REVERSAL",
-          businessDate,
-          purity,
-          physicalWeight: fgWeight,
-          fineEquivalentWeight: fgFine,
+        await postRollbackSplit({
           sourceAccount: fgAcct,
-          destinationAccount: adminPoolAcct,
+          weight: fgWeight,
+          fine: fgFine,
+          transactionType: "CONTROLLED_REVERSAL",
+          movementType: "RETURN_TO_ADMIN_STOCK",
           sourceReference: `DEL-BAG-${order.bagNumber}-FG`,
-          reason: `Order Delete Rollback (Finished Goods) for Bag #${order.bagNumber}: ${reason}`,
-          orderId: order.id,
-          idempotencyKey: `del_fg_${input.idempotencyKey}`,
-        });
-
-        await tx.createMetalMovement({
-          id: newId("mmov"),
-          organizationId: validActor.organizationId,
-          orderId: order.id,
+          reasonText: `Order Delete Rollback (Finished Goods) for Bag #${order.bagNumber}: ${reason}`,
+          movNotes: `Rolled back finished goods on order delete: ${reason}`,
           orderProcessId: null,
           processVisitId: null,
-          movementType: "RETURN_TO_ADMIN_STOCK",
           fromProcessType: null,
-          toProcessType: null,
           karigarId: null,
-          businessDate,
-          grossWeight: fgWeight,
-          nonGoldWeight: ZERO,
-          netMetalWeight: fgWeight,
-          touchSnapshot: order.touchSnapshot,
-          fineEquivalentWeight: fgFine,
-          journalTransactionId: jtx.id,
-          idempotencyKey: `del_mmov_fg_${input.idempotencyKey}`,
-          notes: `Rolled back finished goods on order delete: ${reason}`,
-          createdById: validActor.userId,
-          createdAt: now,
+          idempPrefix: `del_fg_${input.idempotencyKey}`,
+          movIdempPrefix: `del_mmov_fg_${input.idempotencyKey}`,
         });
-
-        rolledBackPhysical = roundInternal(rolledBackPhysical.add(fgWeight));
-        rolledBackFine = roundInternal(rolledBackFine.add(fgFine));
       }
 
       // 3. Roll back any non-voided Process Loss back to Admin Stock & mark VOIDED
@@ -4735,49 +5004,22 @@ export class ErpDomainService {
           );
 
           if (lossPhys.gt(ZERO)) {
-            const jtx = await this.postBalancedJournalEntry(tx, {
-              organizationId: validActor.organizationId,
-              actorId: validActor.userId,
-              transactionType: "CONTROLLED_REVERSAL",
-              businessDate,
-              purity,
-              physicalWeight: lossPhys,
-              fineEquivalentWeight: lossFine,
+            await postRollbackSplit({
               sourceAccount: lossExpenseAcct,
-              destinationAccount: adminPoolAcct,
+              weight: lossPhys,
+              fine: lossFine,
+              transactionType: "CONTROLLED_REVERSAL",
+              movementType: "REVERSAL",
               sourceReference: `DEL-BAG-${order.bagNumber}-LOSS-${lr.id}`,
-              reason: `Order Delete Rollback (Process Loss) for Bag #${order.bagNumber} (${lr.processType}): ${reason}`,
-              orderId: order.id,
-              orderProcessId: lr.orderProcessId,
-              karigarId: lr.karigarId,
-              idempotencyKey: `del_loss_${input.idempotencyKey}_${lr.id}`,
-            });
-
-            await tx.createMetalMovement({
-              id: newId("mmov"),
-              organizationId: validActor.organizationId,
-              orderId: order.id,
+              reasonText: `Order Delete Rollback (Process Loss) for Bag #${order.bagNumber} (${lr.processType}): ${reason}`,
+              movNotes: `Rolled back process loss on order delete: ${reason}`,
               orderProcessId: lr.orderProcessId,
               processVisitId: lr.processVisitId,
-              movementType: "REVERSAL",
               fromProcessType: lr.processType,
-              toProcessType: null,
               karigarId: lr.karigarId,
-              businessDate,
-              grossWeight: lossPhys,
-              nonGoldWeight: ZERO,
-              netMetalWeight: lossPhys,
-              touchSnapshot: order.touchSnapshot,
-              fineEquivalentWeight: lossFine,
-              journalTransactionId: jtx.id,
-              idempotencyKey: `del_mmov_loss_${input.idempotencyKey}_${lr.id}`,
-              notes: `Rolled back process loss on order delete: ${reason}`,
-              createdById: validActor.userId,
-              createdAt: now,
+              idempPrefix: `del_loss_${input.idempotencyKey}_${lr.id}`,
+              movIdempPrefix: `del_mmov_loss_${input.idempotencyKey}_${lr.id}`,
             });
-
-            rolledBackPhysical = roundInternal(rolledBackPhysical.add(lossPhys));
-            rolledBackFine = roundInternal(rolledBackFine.add(lossFine));
           }
 
           await tx.updateProcessLossRecord({
@@ -8129,7 +8371,12 @@ export class ErpDomainService {
     return {
       finePaid,
       inrPaid,
-      fineOutstanding: fineOutstanding.lt(ZERO) ? ZERO : fineOutstanding,
+      fineOutstanding:
+        bill.totalFineGold.lt(ZERO) && finePaid.isZero()
+          ? fineOutstanding
+          : fineOutstanding.lt(ZERO)
+          ? ZERO
+          : fineOutstanding,
       inrOutstanding: inrOutstanding.lt(ZERO) ? ZERO : inrOutstanding,
       settlementStatus,
     };
@@ -8612,6 +8859,7 @@ export class ErpDomainService {
     let totalFineGold = ZERO;
     let totalCashRupees = ZERO;
     let deliveredFineMetal = ZERO;
+    let hasCustomerRepairOrderLine = false;
 
     for (let i = 0; i < inputLines.length; i++) {
       const inp = inputLines[i];
@@ -8675,8 +8923,19 @@ export class ErpDomainService {
           ? roundInternal(order.finishedFineWeight)
           : calculateFineEquivalent(netWeight, touch);
 
+        const repairMeta = parseCustomerRepairMeta(order.notes);
+        const isCustomerRepairOrder =
+          repairMeta.isCustomerRepair &&
+          (repairMeta.customerPieceWeight ?? 0) > 0;
+        const customerRepairInWt = isCustomerRepairOrder
+          ? roundInternal(repairMeta.customerPieceWeight!)
+          : ZERO;
+        const customerRepairInFine = isCustomerRepairOrder
+          ? calculateFineEquivalent(customerRepairInWt, touch)
+          : ZERO;
+
         const basis: BillingBasis = inp.billingBasis || "NET_METAL";
-        if (basis === "MANUAL") {
+        if (basis === "MANUAL" && !isCustomerRepairOrder) {
           if (
             inp.manualChargeableWeight === undefined ||
             toDecimal(inp.manualChargeableWeight).lte(ZERO)
@@ -8687,31 +8946,88 @@ export class ErpDomainService {
           }
         }
 
-        const calc = computeOrderLineAmounts({
-          grossWeight,
-          stoneWeight,
-          netWeight,
-          touchSnapshot: touch,
-          billingBasis: basis,
-          manualChargeableWeight: inp.manualChargeableWeight,
-          makingPercentagePoints: inp.makingPercentagePoints,
-          extraFineCharge: inp.extraFineCharge,
-          fineDiscount: inp.fineDiscount,
-          makingChargesRupees: inp.makingChargesRupees,
-          stoneChargeRupees: inp.stoneChargeRupees,
-          rupeeDiscount: inp.rupeeDiscount,
-        });
+        let calc: ReturnType<typeof computeOrderLineAmounts>;
+        let maxExtraWeightGuard: Decimal;
+        let billedOutWtForLine = netWeight;
 
-        if (calc.fineGold.lt(ZERO) || calc.makingCharges.lt(ZERO)) {
-          throw new ValidationError(
-            `Line totals cannot be negative for Bag #${order.bagNumber}`
+        if (isCustomerRepairOrder) {
+          hasCustomerRepairOrderLine = true;
+          billedOutWtForLine =
+            basis === "NET_METAL"
+              ? netWeight
+              : basis === "GROSS_WEIGHT"
+              ? grossWeight
+              : roundInternal(inp.manualChargeableWeight ?? netWeight);
+          const netMetalDiff = roundInternal(
+            billedOutWtForLine.sub(customerRepairInWt)
           );
+          const makingPts = roundInternal(inp.makingPercentagePoints ?? ZERO);
+          const extraFine = roundInternal(inp.extraFineCharge ?? ZERO);
+          const fineDisc = roundInternal(inp.fineDiscount ?? ZERO);
+          const metalChargeFine = roundInternal(
+            netMetalDiff.mul(touch).div(100)
+          );
+          const makingChargeFine = roundInternal(
+            billedOutWtForLine.mul(makingPts).div(100)
+          );
+          const fineGold = roundInternal(
+            metalChargeFine
+              .add(makingChargeFine)
+              .add(extraFine)
+              .sub(fineDisc)
+          );
+          const makingInr = roundRupees(inp.makingChargesRupees ?? ZERO);
+          const stoneInr = roundRupees(inp.stoneChargeRupees ?? ZERO);
+          const discInr = roundRupees(inp.rupeeDiscount ?? ZERO);
+          const makingCharges = roundRupees(
+            makingInr.add(stoneInr).sub(discInr)
+          );
+          if (makingCharges.lt(ZERO)) {
+            throw new ValidationError(
+              `Cash/Rupee total cannot be negative for Bag #${order.bagNumber}`
+            );
+          }
+          calc = {
+            chargeableWeight: netMetalDiff,
+            makingPercentagePoints: makingPts,
+            metalChargeFine,
+            makingChargeFine,
+            extraFineCharge: extraFine,
+            fineDiscount: fineDisc,
+            fineGold,
+            makingCharges,
+            stoneChargeRupees: stoneInr,
+            rupeeDiscount: discInr,
+          };
+          maxExtraWeightGuard = billedOutWtForLine;
+        } else {
+          calc = computeOrderLineAmounts({
+            grossWeight,
+            stoneWeight,
+            netWeight,
+            touchSnapshot: touch,
+            billingBasis: basis,
+            manualChargeableWeight: inp.manualChargeableWeight,
+            makingPercentagePoints: inp.makingPercentagePoints,
+            extraFineCharge: inp.extraFineCharge,
+            fineDiscount: inp.fineDiscount,
+            makingChargesRupees: inp.makingChargesRupees,
+            stoneChargeRupees: inp.stoneChargeRupees,
+            rupeeDiscount: inp.rupeeDiscount,
+          });
+          if (calc.fineGold.lt(ZERO) || calc.makingCharges.lt(ZERO)) {
+            throw new ValidationError(
+              `Line totals cannot be negative for Bag #${order.bagNumber}`
+            );
+          }
+          maxExtraWeightGuard = calc.chargeableWeight;
         }
 
-        const lineNetWt =
-          inp.customNetWeight !== undefined
-            ? roundInternal(inp.customNetWeight)
-            : netWeight;
+        const lineNetWt = isCustomerRepairOrder
+          ? calc.chargeableWeight
+          : inp.customNetWeight !== undefined
+          ? roundInternal(inp.customNetWeight)
+          : netWeight;
         const lineStoneWt =
           inp.customStoneWeight !== undefined
             ? roundInternal(inp.customStoneWeight)
@@ -8726,14 +9042,31 @@ export class ErpDomainService {
           inp.customGrossWeight !== undefined
             ? roundInternal(inp.customGrossWeight)
             : basis === "MANUAL"
-            ? calc.chargeableWeight
+            ? isCustomerRepairOrder
+              ? billedOutWtForLine
+              : calc.chargeableWeight
             : grossWeight;
 
         const cleanedAdjustmentReason = (inp.adjustmentReason || "")
           .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+          .replace(
+            /\|?\s*Repair:\s*In\s*[0-9.]+\s*g\s*->\s*Out\s*[0-9.]+\s*g\s*\(Diff\s*[+-]?[0-9.]+\s*g\)/gi,
+            ""
+          )
           .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
           .trim();
         let finalAdjustmentReason = cleanedAdjustmentReason;
+        if (isCustomerRepairOrder) {
+          const diffStr = calc.chargeableWeight.gte(ZERO)
+            ? `+${calc.chargeableWeight.toFixed(3)}g`
+            : `${calc.chargeableWeight.toFixed(3)}g`;
+          const repairTag = `Repair: In ${customerRepairInWt.toFixed(
+            3
+          )}g -> Out ${billedOutWtForLine.toFixed(3)}g (Diff ${diffStr})`;
+          finalAdjustmentReason = finalAdjustmentReason
+            ? `${repairTag} | ${finalAdjustmentReason}`
+            : repairTag;
+        }
 
         if (inp.deductExtraFromAdminStock) {
           const requestedExtra =
@@ -8745,11 +9078,11 @@ export class ErpDomainService {
               `Extra Admin Stock deduction weight cannot be negative for Bag #${order.bagNumber}`
             );
           }
-          if (requestedExtra.gt(calc.chargeableWeight)) {
+          if (requestedExtra.gt(maxExtraWeightGuard)) {
             throw new ValidationError(
               `Extra Admin Stock deduction (${requestedExtra.toFixed(
                 3
-              )}g) cannot exceed chargeable weight (${calc.chargeableWeight.toFixed(
+              )}g) cannot exceed chargeable weight (${maxExtraWeightGuard.toFixed(
                 3
               )}g) for Bag #${order.bagNumber}`
             );
@@ -8809,7 +9142,11 @@ export class ErpDomainService {
         totalFineGold = roundInternal(totalFineGold.add(calc.fineGold));
         totalCashRupees = roundRupees(totalCashRupees.add(calc.makingCharges));
         deliveredFineMetal = roundInternal(
-          deliveredFineMetal.add(actualDeliveredFine)
+          deliveredFineMetal.add(
+            isCustomerRepairOrder
+              ? actualDeliveredFine.sub(customerRepairInFine)
+              : actualDeliveredFine
+          )
         );
       } else {
         // MANUAL_SERVICE (e.g. Additional Rupees on ORDER_DELIVERY) or MANUAL_COMMERCIAL lines
@@ -8939,8 +9276,9 @@ export class ErpDomainService {
     }
 
     const hasRepairingLoss =
-      billType === "MANUAL_COMMERCIAL" &&
-      builtLines.some((l) => l.netWeight.lt(ZERO));
+      (billType === "MANUAL_COMMERCIAL" &&
+        builtLines.some((l) => l.netWeight.lt(ZERO))) ||
+      hasCustomerRepairOrderLine;
     if ((!hasRepairingLoss && totalFineGold.lt(ZERO)) || totalCashRupees.lt(ZERO)) {
       throw new ValidationError("Bill totals cannot be negative");
     }
@@ -12432,8 +12770,17 @@ export class ErpDomainService {
               createdById: validActor.userId,
               createdAt: now,
             });
+            const addRepairMeta = parseCustomerRepairMeta(ord.notes);
+            const addCustFine =
+              addRepairMeta.isCustomerRepair &&
+              (addRepairMeta.customerPieceWeight ?? 0) > 0
+                ? calculateFineEquivalent(
+                    roundInternal(addRepairMeta.customerPieceWeight!),
+                    ord.touchSnapshot
+                  )
+                : ZERO;
             additionalDeliveredFine = roundInternal(
-              additionalDeliveredFine.add(oFine)
+              additionalDeliveredFine.add(oFine.sub(addCustFine))
             );
           }
         }
@@ -13022,6 +13369,7 @@ export class ErpDomainService {
             reason = "Unresolved material reconciliation";
           }
 
+          const custRepairMeta = parseCustomerRepairMeta(o.notes);
           return {
             id: o.id,
             bagNumber: o.bagNumber,
@@ -13039,6 +13387,8 @@ export class ErpDomainService {
             grossWeight: (o.finishedGrossWeight ?? ZERO).toFixed(3),
             stoneWeight: (o.finishedStoneWeight ?? ZERO).toFixed(3),
             netWeight: (o.finishedNetMetalWeight ?? ZERO).toFixed(3),
+            isCustomerRepair: custRepairMeta.isCustomerRepair,
+            customerRepairInWeight: (custRepairMeta.customerPieceWeight ?? 0).toFixed(3),
             eligibility,
             ineligibleReason: reason,
           };
@@ -14100,6 +14450,25 @@ export class ErpDomainService {
       if (!filingProc.assignedKarigarId) {
         throw new ValidationError("Filing has no assigned karigar");
       }
+      const repairMetaRet = parseCustomerRepairMeta(order.notes);
+      if (repairMetaRet.isCustomerRepair) {
+        const custWt = roundInternal(repairMetaRet.customerPieceWeight ?? 0);
+        const adminReturnable = roundInternal(
+          order.initialIssuedMetalWeight.sub(custWt)
+        );
+        const clampedAdminReturnable = adminReturnable.lt(ZERO)
+          ? ZERO
+          : adminReturnable;
+        if (returnWeight.gt(clampedAdminReturnable)) {
+          throw new ValidationError(
+            `Cannot return ${returnWeight.toFixed(
+              3
+            )} g to Admin Stock on Customer Repair Bag #${order.bagNumber}: only ${clampedAdminReturnable.toFixed(
+              3
+            )} g came from Admin Stock (customer's own piece is ${custWt.toFixed(3)} g).`
+          );
+        }
+      }
       if (returnWeight.gt(filingProc.custodyMetalWeight)) {
         throw new ValidationError(
           `Cannot return ${returnWeight.toFixed(3)} g: only ${filingProc.custodyMetalWeight.toFixed(3)} g is in Filing custody`
@@ -14342,22 +14711,99 @@ export class ErpDomainService {
         );
       }
 
-      const jtx = await this.postBalancedJournalEntry(tx, {
-        organizationId: validActor.organizationId,
-        actorId: validActor.userId,
-        transactionType: "FILING_CORRECTION",
-        businessDate,
-        purity,
-        physicalWeight: absDelta,
-        fineEquivalentWeight: absFine,
-        sourceAccount: delta.gt(ZERO) ? adminPoolAcct : karigarAcct,
-        destinationAccount: delta.gt(ZERO) ? karigarAcct : adminPoolAcct,
-        sourceReference: order.bagNumber,
-        reason: `Filing IN correction (${filingProc.issuedMetalWeight.toFixed(3)} g -> ${targetIssued.toFixed(3)} g): ${reason}`,
-        orderId: order.id,
-        karigarId: filingProc.assignedKarigarId,
-        idempotencyKey: `filing_corr_${input.idempotencyKey}`,
-      });
+      const corrRepairMeta = parseCustomerRepairMeta(order.notes);
+      const corrCustWt =
+        corrRepairMeta.isCustomerRepair &&
+        (corrRepairMeta.customerPieceWeight ?? 0) > 0
+          ? roundInternal(corrRepairMeta.customerPieceWeight!)
+          : ZERO;
+      let jtx: JournalTransactionEntity;
+      let nextCorrNotes = order.notes;
+
+      if (
+        corrRepairMeta.isCustomerRepair &&
+        corrCustWt.gt(ZERO) &&
+        delta.lt(ZERO) &&
+        targetIssued.lt(corrCustWt)
+      ) {
+        const customerInflowAcct = await this.ensureCustomerRepairInflowAccount(
+          tx,
+          validActor.organizationId,
+          purity
+        );
+        const adminPortion = roundInternal(
+          filingProc.issuedMetalWeight.sub(corrCustWt)
+        );
+        const adminReduction = adminPortion.gt(ZERO)
+          ? Decimal.min(absDelta, adminPortion)
+          : ZERO;
+        const custReduction = roundInternal(absDelta.sub(adminReduction));
+
+        let primaryJtx: JournalTransactionEntity | null = null;
+        if (adminReduction.gt(ZERO)) {
+          primaryJtx = await this.postBalancedJournalEntry(tx, {
+            organizationId: validActor.organizationId,
+            actorId: validActor.userId,
+            transactionType: "FILING_CORRECTION",
+            businessDate,
+            purity,
+            physicalWeight: adminReduction,
+            fineEquivalentWeight: calculateFineEquivalent(
+              adminReduction,
+              order.touchSnapshot
+            ),
+            sourceAccount: karigarAcct,
+            destinationAccount: adminPoolAcct,
+            sourceReference: order.bagNumber,
+            reason: `Filing IN correction (Admin portion ${adminReduction.toFixed(3)} g): ${reason}`,
+            orderId: order.id,
+            karigarId: filingProc.assignedKarigarId,
+            idempotencyKey: `filing_corr_${input.idempotencyKey}`,
+          });
+        }
+        const custJtx = await this.postBalancedJournalEntry(tx, {
+          organizationId: validActor.organizationId,
+          actorId: validActor.userId,
+          transactionType: "FILING_CORRECTION",
+          businessDate,
+          purity,
+          physicalWeight: custReduction,
+          fineEquivalentWeight: calculateFineEquivalent(
+            custReduction,
+            order.touchSnapshot
+          ),
+          sourceAccount: karigarAcct,
+          destinationAccount: customerInflowAcct,
+          sourceReference: order.bagNumber,
+          reason: `Filing IN correction (Customer repair portion ${custReduction.toFixed(3)} g): ${reason}`,
+          orderId: order.id,
+          karigarId: filingProc.assignedKarigarId,
+          idempotencyKey: `filing_corr_cust_${input.idempotencyKey}`,
+        });
+        jtx = primaryJtx ?? custJtx;
+        nextCorrNotes = applyCustomerRepairTag(
+          order.notes,
+          true,
+          targetIssued.toNumber()
+        );
+      } else {
+        jtx = await this.postBalancedJournalEntry(tx, {
+          organizationId: validActor.organizationId,
+          actorId: validActor.userId,
+          transactionType: "FILING_CORRECTION",
+          businessDate,
+          purity,
+          physicalWeight: absDelta,
+          fineEquivalentWeight: absFine,
+          sourceAccount: delta.gt(ZERO) ? adminPoolAcct : karigarAcct,
+          destinationAccount: delta.gt(ZERO) ? karigarAcct : adminPoolAcct,
+          sourceReference: order.bagNumber,
+          reason: `Filing IN correction (${filingProc.issuedMetalWeight.toFixed(3)} g -> ${targetIssued.toFixed(3)} g): ${reason}`,
+          orderId: order.id,
+          karigarId: filingProc.assignedKarigarId,
+          idempotencyKey: `filing_corr_${input.idempotencyKey}`,
+        });
+      }
 
       const now = new Date();
       await tx.createMetalMovement({
@@ -14394,6 +14840,7 @@ export class ErpDomainService {
       });
       const updatedOrder = await tx.updateOrder({
         ...order,
+        notes: nextCorrNotes,
         initialIssuedMetalWeight: roundInternal(
           order.initialIssuedMetalWeight.add(delta)
         ),
@@ -15339,7 +15786,11 @@ export class ErpDomainService {
           .filter((a) => a.billId === b.id)
           .reduce((s, a) => roundInternal(s.add(a.allocatedFineWeight)), ZERO);
         const rem = roundInternal(b.totalFineGold.sub(allocFine));
-        if (rem.gt(ZERO) || (b.billType === "MANUAL_COMMERCIAL" && !rem.isZero())) {
+        if (
+          rem.gt(ZERO) ||
+          ((b.billType === "MANUAL_COMMERCIAL" || b.totalFineGold.lt(ZERO)) &&
+            !rem.isZero())
+        ) {
           customerFineOwed = roundInternal(customerFineOwed.add(rem));
           customerBillItems.push({
             billId: b.id,
@@ -15462,7 +15913,18 @@ export class ErpDomainService {
               roundInternal(ord.finishedNetMetalWeight ?? ZERO),
               ord.touchSnapshot
             );
-        deliveredUnbilledFine = roundInternal(deliveredUnbilledFine.add(f));
+        const ordRepairMeta = parseCustomerRepairMeta(ord.notes);
+        const ordCustInFine =
+          ordRepairMeta.isCustomerRepair &&
+          (ordRepairMeta.customerPieceWeight ?? 0) > 0
+            ? calculateFineEquivalent(
+                roundInternal(ordRepairMeta.customerPieceWeight!),
+                ord.touchSnapshot
+              )
+            : ZERO;
+        deliveredUnbilledFine = roundInternal(
+          deliveredUnbilledFine.add(f.sub(ordCustInFine))
+        );
       }
 
       // C3. Outstanding process losses (unsettled fine loss)

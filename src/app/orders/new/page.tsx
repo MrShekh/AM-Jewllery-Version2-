@@ -65,6 +65,8 @@ export default function NewOrderPage() {
   const [orderDate, setOrderDate] = useState(getTodayBusinessDateString());
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [isCustomerRepair, setIsCustomerRepair] = useState(false);
+  const [customerRepairWeight, setCustomerRepairWeight] = useState("");
   const [photoUrl, setPhotoUrl] = useState<string>("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -263,6 +265,11 @@ export default function NewOrderPage() {
           orderDate,
           dueDate: dueDate || null,
           notes: notes || null,
+          isCustomerRepair,
+          customerRepairWeight:
+            isCustomerRepair && customerRepairWeight
+              ? customerRepairWeight
+              : null,
           adDetails: adDetails.filter((a) => a.adSize || a.adPieces > 0),
           selectedProcesses,
           requestLinks: selectedAppItemId
@@ -556,6 +563,59 @@ export default function NewOrderPage() {
                   className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-xs"
                 />
               </div>
+            </div>
+
+            {/* Customer Repair Piece Toggle (Customer's Own Gold) */}
+            <div
+              className={`p-3 border rounded-xs space-y-2 transition-colors ${
+                isCustomerRepair
+                  ? "bg-amber-50/90 border-amber-400"
+                  : "bg-slate-50 border-slate-200"
+              }`}
+            >
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isCustomerRepair}
+                  onChange={(e) => setIsCustomerRepair(e.target.checked)}
+                  className="mt-0.5 cursor-pointer"
+                />
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    Customer Repair Piece (Customer&apos;s Own Gold — Does NOT deduct from Admin Stock)
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Use this when a customer brings their own gold jewellery for repair. Initial gold IN goes to Karigar custody &amp; loss tracking without deducting Admin Stock; extra gold added later deducts from Admin Stock normally, and billing charges/credits only the net difference (Out − In) + making/wastage.
+                  </div>
+                </div>
+              </label>
+              {isCustomerRepair && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 pl-6">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-950 mb-1">
+                      Customer Piece Weight In (g) — Optional
+                    </label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      value={customerRepairWeight}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setCustomerRepairWeight(v);
+                        if (!targetWeight && v) {
+                          setTargetWeight(v);
+                        }
+                      }}
+                      placeholder="e.g. 5.000"
+                      className="w-full px-2.5 py-1.5 text-xs border border-amber-300 bg-white rounded-xs font-mono font-bold text-amber-950"
+                    />
+                  </div>
+                  <div className="text-[11px] text-amber-900 flex items-center">
+                    If weighed later during Give Work (Filing / Polish / Setting IN), that initial IN weight automatically locks as Customer&apos;s Piece In Weight.
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Canonical Process Sequence Selection */}

@@ -33,6 +33,10 @@ import {
 } from "@/lib/date-and-export";
 import { formatWeight3 } from "@/lib/decimal";
 import {
+  parseCustomerRepairMeta,
+  stripCustomerRepairTag,
+} from "@/lib/domain/billing-helpers";
+import {
   fetchActorCached,
   fetchCachedJson,
   getCachedActor,
@@ -589,12 +593,16 @@ function ProductionRegisterContent() {
       );
       const prevProc =
         openIdx > 0 ? selectedOrderRow.processes[openIdx - 1] : null;
+      const repairMeta = parseCustomerRepairMeta(selectedOrderRow.order.notes);
       const suggestedIn =
         hasIn
           ? openProc.latestGrossInWeight
           : prevProc && Number(prevProc.latestGrossOutWeight || 0) > 0
           ? prevProc.latestGrossOutWeight
-          : selectedOrderRow.order.targetWeight || "";
+          : selectedOrderRow.order.targetWeight ||
+            (repairMeta.customerPieceWeight
+              ? repairMeta.customerPieceWeight.toFixed(3)
+              : "");
       setGrossInWeight(suggestedIn);
       setGrossOutWeight("");
       setExtraMetalReturnedWeight("");
@@ -664,12 +672,16 @@ function ProductionRegisterContent() {
     } else if (defKarId) {
       setSelectedKarigarId(defKarId);
     }
+    const repairMeta = parseCustomerRepairMeta(orderRow.order.notes);
     const suggestedIn =
       proc && Number(proc.latestGrossInWeight || 0) > 0
         ? proc.latestGrossInWeight
         : prevProc && Number(prevProc.latestGrossOutWeight || 0) > 0
         ? prevProc.latestGrossOutWeight
-        : orderRow.order.targetWeight || "";
+        : orderRow.order.targetWeight ||
+          (repairMeta.customerPieceWeight
+            ? repairMeta.customerPieceWeight.toFixed(3)
+            : "");
     setGrossInWeight(suggestedIn);
     setGrossOutWeight("");
     setExtraMetalReturnedWeight("");
@@ -1775,12 +1787,22 @@ function ProductionRegisterContent() {
         header: "Bag #",
         cell: ({ row }) => (
           <div className="space-y-1">
-            <Link
-              href={`/orders/${row.original.order.id}`}
-              className="font-mono font-bold text-blue-800 hover:underline block"
-            >
-              #{row.original.order.bagNumber}
-            </Link>
+            <div className="flex items-center gap-1 flex-wrap">
+              <Link
+                href={`/orders/${row.original.order.id}`}
+                className="font-mono font-bold text-blue-800 hover:underline"
+              >
+                #{row.original.order.bagNumber}
+              </Link>
+              {parseCustomerRepairMeta(row.original.order.notes).isCustomerRepair && (
+                <span
+                  className="px-1 py-0.5 text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300 rounded-xs uppercase"
+                  title="Customer Repair Piece (Customer's Own Gold)"
+                >
+                  Repair
+                </span>
+              )}
+            </div>
             {savedSheets.length > 0 && (
               <select
                 value={row.original.order.registerSheetId || "ACTIVE"}
@@ -3114,6 +3136,18 @@ function ProductionRegisterContent() {
                       ({selectedOrderRow.purity.displayLabel} @{" "}
                       {selectedOrderRow.order.touchSnapshot}% touch)
                     </span>
+                    {(() => {
+                      const rm = parseCustomerRepairMeta(selectedOrderRow.order.notes);
+                      if (!rm.isCustomerRepair) return null;
+                      return (
+                        <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-950 border border-amber-400 rounded-xs">
+                          Customer Repair{" "}
+                          {rm.customerPieceWeight
+                            ? `(In: ${rm.customerPieceWeight.toFixed(3)}g — Own Gold)`
+                            : "(Own Gold)"}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <p className="text-xs text-slate-600 mt-1">
                     Selected Sequence:{" "}
@@ -3235,7 +3269,9 @@ function ProductionRegisterContent() {
                         ? selectedOrderRow.order.dueDate.slice(0, 10)
                         : ""
                     );
-                    setEditNotes(selectedOrderRow.order.notes || "");
+                    setEditNotes(
+                      stripCustomerRepairTag(selectedOrderRow.order.notes)
+                    );
                     setEditPhotoUrl(selectedOrderRow.order.photoUrl || "");
                     setDrawerTab("EDIT_ORDER");
                   }}
@@ -3778,6 +3814,14 @@ function ProductionRegisterContent() {
                                 Move Stage →
                               </button>
                             </div>
+                          </div>
+                        )}
+
+                      {entryStep === "GIVE_WORK" &&
+                        Number(selectedOrderRow.order.initialIssuedMetalWeight || 0) === 0 &&
+                        parseCustomerRepairMeta(selectedOrderRow.order.notes).isCustomerRepair && (
+                          <div className="p-2 bg-amber-50 border border-amber-300 rounded-xs text-[11px] text-amber-950">
+                            <strong>Customer Repair Piece:</strong> Initial IN weight goes from customer&apos;s own piece into karigar custody &amp; will <strong>NOT</strong> deduct from Admin Karat Stock. Only extra gold added later deducts from Admin Stock.
                           </div>
                         )}
 

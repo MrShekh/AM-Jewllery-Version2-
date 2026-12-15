@@ -225,6 +225,13 @@ export async function POST(req: NextRequest) {
       orderDate: body.orderDate,
       dueDate: body.dueDate ?? null,
       notes: body.notes ?? null,
+      isCustomerRepair: Boolean(body.isCustomerRepair),
+      customerRepairWeight:
+        body.customerRepairWeight !== undefined &&
+        body.customerRepairWeight !== null &&
+        String(body.customerRepairWeight).trim() !== ""
+          ? body.customerRepairWeight
+          : null,
       adDetailsJson: body.adDetails
         ? JSON.stringify(body.adDetails)
         : body.adDetailsJson ?? null,

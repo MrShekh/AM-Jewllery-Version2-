@@ -48,6 +48,8 @@ interface OrderRow {
   grossWeight: string;
   stoneWeight: string;
   netWeight: string;
+  isCustomerRepair?: boolean;
+  customerRepairInWeight?: string;
   eligibility: "ELIGIBLE" | "INELIGIBLE";
   ineligibleReason: string;
 }
@@ -544,7 +546,7 @@ function BillingWorkspaceInner() {
           customMeenaWeight: "0",
           billingBasis: "MANUAL",
           manualChargeableWeight: ord.netWeight,
-          makingPercentagePoints: "4",
+          makingPercentagePoints: ord.isCustomerRepair ? "0" : "4",
           extraFineCharge: "0",
           fineDiscount: "0",
           makingChargesRupees: "0",
@@ -583,7 +585,7 @@ function BillingWorkspaceInner() {
           customMeenaWeight: "0",
           billingBasis: "MANUAL",
           manualChargeableWeight: ord.netWeight,
-          makingPercentagePoints: "4",
+          makingPercentagePoints: ord.isCustomerRepair ? "0" : "4",
           extraFineCharge: "0",
           fineDiscount: "0",
           makingChargesRupees: "0",
@@ -629,11 +631,19 @@ function BillingWorkspaceInner() {
           baseWt + settingGhot + customStone + customAd + customMeena
         );
         const pts = Number(draft.makingPercentagePoints || 0);
-        const effectivePurity = (touch + pts) / 100;
-        const lineFine =
-          finalBillingWt * effectivePurity +
-          Number(draft.extraFineCharge || 0) -
-          Number(draft.fineDiscount || 0);
+        const custRepairIn =
+          ord.isCustomerRepair && Number(ord.customerRepairInWeight || 0) > 0
+            ? Number(ord.customerRepairInWeight || 0)
+            : 0;
+        const isCustRepair = custRepairIn > 0;
+        const lineFine = isCustRepair
+          ? ((finalBillingWt - custRepairIn) * touch) / 100 +
+            (finalBillingWt * pts) / 100 +
+            Number(draft.extraFineCharge || 0) -
+            Number(draft.fineDiscount || 0)
+          : (finalBillingWt * (touch + pts)) / 100 +
+            Number(draft.extraFineCharge || 0) -
+            Number(draft.fineDiscount || 0);
         const lineInr =
           Number(draft.makingChargesRupees || 0) +
           Number(draft.stoneChargeRupees || 0) -
@@ -646,7 +656,8 @@ function BillingWorkspaceInner() {
         const extraDeducted = draft.deductExtraFromAdminStock ? extraOverOrder : 0;
         fineTotal += lineFine;
         inrTotal += lineInr;
-        deliveredFine += ((origNet + extraDeducted) * touch) / 100;
+        deliveredFine +=
+          ((origNet - custRepairIn + extraDeducted) * touch) / 100;
       }
     } else {
       for (const ml of manualLines) {
@@ -850,6 +861,10 @@ function BillingWorkspaceInner() {
             deductExtraFromAdminStock: extraStockVal > 0,
             adjustmentReason: (l.adjustmentReason || "")
               .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+              .replace(
+                /\|?\s*Repair:\s*In\s*[0-9.]+\s*g\s*->\s*Out\s*[0-9.]+\s*g\s*\(Diff\s*[+-]?[0-9.]+\s*g\)/gi,
+                ""
+              )
               .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
               .trim(),
           };
@@ -931,6 +946,10 @@ function BillingWorkspaceInner() {
                 .replace(/\|?\s*Setting Ghot:\s*\+?[0-9.]+\s*g/gi, "")
                 .replace(/\|?\s*Meena:\s*[+-]?[0-9.]+\s*g/gi, "")
                 .replace(/\|?\s*Extra Admin Stock:\s*-?[0-9.]+\s*g/gi, "")
+                .replace(
+                  /\|?\s*Repair:\s*In\s*[0-9.]+\s*g\s*->\s*Out\s*[0-9.]+\s*g\s*\(Diff\s*[+-]?[0-9.]+\s*g\)/gi,
+                  ""
+                )
                 .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
                 .trim();
               const reasonParts = [
@@ -2534,10 +2553,22 @@ function BillingWorkspaceInner() {
                             0,
                             Number((Number(draft.netWeight || 0) - Number(ord.netWeight || 0)).toFixed(3))
                           );
-                          const lineFine =
-                            (finalBillingWt * effectivePurity) / 100 +
-                            Number(draft.extraFineCharge || 0) -
-                            Number(draft.fineDiscount || 0);
+                          const custRepairIn =
+                            ord.isCustomerRepair && Number(ord.customerRepairInWeight || 0) > 0
+                              ? Number(ord.customerRepairInWeight || 0)
+                              : 0;
+                          const isCustRepair = custRepairIn > 0;
+                          const repairNetDiff = isCustRepair
+                            ? finalBillingWt - custRepairIn
+                            : finalBillingWt;
+                          const lineFine = isCustRepair
+                            ? (repairNetDiff * touch) / 100 +
+                              (finalBillingWt * makingPts) / 100 +
+                              Number(draft.extraFineCharge || 0) -
+                              Number(draft.fineDiscount || 0)
+                            : (finalBillingWt * effectivePurity) / 100 +
+                              Number(draft.extraFineCharge || 0) -
+                              Number(draft.fineDiscount || 0);
 
                           return (
                             <tr key={draft.orderId} className="hover:bg-blue-50/20 align-top">
@@ -2566,6 +2597,13 @@ function BillingWorkspaceInner() {
                                     <div className="text-[10px] text-slate-500 mt-0.5">
                                       Orig: {ord.grossWeight}g (St: {ord.stoneWeight}g)
                                     </div>
+                                    {isCustRepair && (
+                                      <div className="inline-block mt-0.5 px-1.5 py-0.5 bg-amber-100 border border-amber-400 rounded-xs text-[10px] font-mono font-bold text-amber-950">
+                                        Repair • In: {custRepairIn.toFixed(3)}g → Diff:{" "}
+                                        {repairNetDiff >= 0 ? "+" : ""}
+                                        {repairNetDiff.toFixed(3)}g
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               </td>
@@ -2850,11 +2888,19 @@ function BillingWorkspaceInner() {
 
                               {/* 9. Calculated Fine Gold Total */}
                               <td className="py-2.5 px-2 text-right font-mono bg-amber-50/50 min-w-[105px]">
-                                <div className="text-sm font-bold text-amber-950">
+                                <div
+                                  className={`text-sm font-bold ${
+                                    lineFine < 0 ? "text-emerald-700" : "text-amber-950"
+                                  }`}
+                                >
                                   {formatWeight3(lineFine)} g
                                 </div>
                                 <div className="text-[10px] text-slate-500">
-                                  @ {effectivePurity.toFixed(1)}%
+                                  {isCustRepair
+                                    ? `Diff ${repairNetDiff >= 0 ? "+" : ""}${formatWeight3(repairNetDiff)} @ ${touch}%${
+                                        makingPts > 0 ? ` + ${makingPts}%` : ""
+                                      }`
+                                    : `@ ${effectivePurity.toFixed(1)}%`}
                                 </div>
                               </td>
 

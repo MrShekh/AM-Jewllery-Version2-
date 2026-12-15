@@ -17,6 +17,53 @@ export function parseExtraAdminStockWeight(reason?: string | null): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+export function parseCustomerRepairMeta(notes?: string | null): {
+  isCustomerRepair: boolean;
+  customerPieceWeight: number | null;
+} {
+  if (!notes) {
+    return { isCustomerRepair: false, customerPieceWeight: null };
+  }
+  const m = notes.match(/\[CUSTOMER_REPAIR(?::\s*([0-9.]+)\s*g)?\]/i);
+  if (!m) {
+    return { isCustomerRepair: false, customerPieceWeight: null };
+  }
+  const parsed = m[1] ? Number(m[1]) : NaN;
+  return {
+    isCustomerRepair: true,
+    customerPieceWeight: Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+  };
+}
+
+export function stripCustomerRepairTag(notes?: string | null): string {
+  if (!notes) return "";
+  return notes
+    .replace(/\s*\[CUSTOMER_REPAIR(?::\s*[0-9.]+\s*g)?\]\s*/gi, " ")
+    .trim();
+}
+
+export function applyCustomerRepairTag(
+  notes: string | null | undefined,
+  isCustomerRepair: boolean,
+  customerPieceWeight?: number | string | null
+): string | null {
+  const cleaned = stripCustomerRepairTag(notes);
+  if (!isCustomerRepair) {
+    return cleaned || null;
+  }
+  const parsed =
+    customerPieceWeight !== null &&
+    customerPieceWeight !== undefined &&
+    String(customerPieceWeight).trim() !== ""
+      ? Number(customerPieceWeight)
+      : NaN;
+  const tag =
+    Number.isFinite(parsed) && parsed > 0
+      ? `[CUSTOMER_REPAIR: ${parsed.toFixed(3)}g]`
+      : "[CUSTOMER_REPAIR]";
+  return cleaned ? `${tag} ${cleaned}` : tag;
+}
+
 export interface BillColumnConfig {
   sr: boolean;
   photo: boolean;
