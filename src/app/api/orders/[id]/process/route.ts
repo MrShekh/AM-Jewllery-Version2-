@@ -455,7 +455,11 @@ export async function POST(
               const downstream = await tx.orderProcess.findFirst({
                 where: { orderId, processType: mv.toProcessType },
               });
-              if (downstream && downstream.status === "PENDING") {
+              if (
+                downstream &&
+                downstream.status === "PENDING" &&
+                Number(downstream.returnedMetalWeight) === 0
+              ) {
                 await tx.orderProcess.update({
                   where: { id: downstream.id },
                   data: {

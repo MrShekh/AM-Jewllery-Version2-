@@ -405,4 +405,120 @@ describe("Extra Metal Returned - Acceptance Tests A-F", () => {
       })
     ).rejects.toThrow(ConflictError);
   });
+
+  it("G. Reverses closed Filing past an undone/unstarted Free Polish stage & re-enters without double loss (Bag #661 scenario)", async () => {
+    const { repo, service, admin, purity92, customer, karigar } = await setupBase("50.000");
+    const karigarB = await service.createKarigar(admin, {
+      name: "Boro Polish",
+      karigarCode: "KAR-02",
+      capabilities: ["FREE_POLISH"],
+    });
+
+    const { order } = await service.createOrder(admin, {
+      bagNumber: "661",
+      customerId: customer.id,
+      orderName: "PENDAL",
+      purityId: purity92.id,
+      orderDate: "2026-12-14",
+      selectedProcesses: ["FILING", "FREE_POLISH", "SETTING", "FINAL_POLISH"],
+    });
+
+    await service.issueMetalToOrder(admin, {
+      orderId: order.id,
+      karigarId: karigar.id,
+      metalWeight: "2.327",
+      businessDate: "2026-12-14",
+      idempotencyKey: "iss_661",
+    });
+
+    // 1. Filing v1 closes (loss 0.291g) -> transfers 2.036g to Free Polish PENDING
+    const filRes = await service.postProcessEntry(admin, {
+      orderId: order.id,
+      processType: "FILING",
+      karigarId: karigar.id,
+      grossInWeight: "2.327",
+      grossOutWeight: "2.036",
+      closeProcess: true,
+      nextProcessType: "FREE_POLISH",
+      businessDate: "2026-12-14",
+      idempotencyKey: "fil_661_v1",
+    });
+    expect(filRes.visit.rawLossWeight.toFixed(3)).toBe("0.291");
+
+    // 2. Free Polish v1 closes under Karigar B, then is undone once -> leaves FREE_POLISH IN_PROGRESS with 0 active returns
+    const fpRes = await service.postProcessEntry(admin, {
+      orderId: order.id,
+      processType: "FREE_POLISH",
+      karigarId: karigarB.id,
+      grossInWeight: "2.036",
+      grossOutWeight: "2.036",
+      closeProcess: true,
+      nextProcessType: "SETTING",
+      businessDate: "2026-12-14",
+      idempotencyKey: "fp_661_v1",
+    });
+
+    await service.reverseProcessVisit(admin, {
+      orderId: order.id,
+      visitId: fpRes.visit.id,
+      reason: "Undo Free Polish",
+      businessDate: "2026-12-14",
+      idempotencyKey: "rev_fp_661",
+    });
+
+    // 3. Reversing closed Filing v1 pulls back unstarted Free Polish (Boro -> Hasan) cleanly
+    const revFil = await service.reverseProcessVisit(admin, {
+      orderId: order.id,
+      visitId: filRes.visit.id,
+      reason: "Undo Filing past unstarted Free Polish",
+      businessDate: "2026-12-14",
+      idempotencyKey: "rev_fil_661",
+    });
+
+    expect(revFil.process.status).toBe("IN_PROGRESS");
+    expect(revFil.process.custodyMetalWeight.toFixed(3)).toBe("2.327");
+    expect(revFil.process.closedLossWeight.toFixed(3)).toBe("0.000");
+
+    const procsAfterUndo = await repo.runReadOnly((tx) =>
+      tx.listOrderProcesses("org_am_jewellers", order.id)
+    );
+    const fpAfterUndo = procsAfterUndo.find((p) => p.processType === "FREE_POLISH")!;
+    expect(fpAfterUndo.status).toBe("PENDING");
+    expect(fpAfterUndo.assignedKarigarId).toBeNull();
+    expect(fpAfterUndo.custodyMetalWeight.toFixed(3)).toBe("0.000");
+
+    const acctsAfterUndo = await repo.runReadOnly((tx) =>
+      tx.listStockAccounts("org_am_jewellers")
+    );
+    const custA = acctsAfterUndo.find((a) => a.accountCode === `KARIGAR_CUSTODY_${karigar.id}`)!;
+    const custB = acctsAfterUndo.find((a) => a.accountCode === `KARIGAR_CUSTODY_${karigarB.id}`)!;
+    const lossAcct = acctsAfterUndo.find((a) => a.accountCode === `PROCESS_LOSS_${purity92.code}`)!;
+    expect(custA.cachedPhysicalBalance.toFixed(3)).toBe("2.327");
+    expect(custB.cachedPhysicalBalance.toFixed(3)).toBe("0.000");
+    expect(lossAcct.cachedPhysicalBalance.toFixed(3)).toBe("0.000");
+    expect((await service.getDailyReconciliation(admin)).totals.discrepancyFine).toBe("0.000");
+
+    // 4. Re-enter Filing OUT -> tracks ONLY the new 0.227g loss (zero double counting)
+    await service.postProcessEntry(admin, {
+      orderId: order.id,
+      processType: "FILING",
+      karigarId: karigar.id,
+      grossInWeight: "2.327",
+      grossOutWeight: "2.100",
+      closeProcess: true,
+      nextProcessType: "FREE_POLISH",
+      businessDate: "2026-12-14",
+      idempotencyKey: "fil_661_v2",
+    });
+
+    const [updatedOrder, lossRecs] = await repo.runReadOnly(async (tx) => [
+      await tx.getOrderById("org_am_jewellers", order.id),
+      await tx.listProcessLossRecords("org_am_jewellers", order.id),
+    ]);
+    const activeLosses = lossRecs.filter((l) => l.eligibilityStatus !== "VOIDED");
+    expect(activeLosses).toHaveLength(1);
+    expect(activeLosses[0].rawMetalLossWeight.toFixed(3)).toBe("0.227");
+    expect(updatedOrder?.totalRawLossWeight.toFixed(3)).toBe("0.227");
+    expect((await service.getDailyReconciliation(admin)).totals.discrepancyFine).toBe("0.000");
+  });
 });

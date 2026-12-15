@@ -3570,13 +3570,47 @@ export class ErpDomainService {
         return { visit, process: currentProc, order };
       }
 
-      const downstreamStarted = processes.some(
-        (p) =>
-          p.sequenceOrder > currentProc.sequenceOrder && p.status !== "PENDING"
+      const downstreamProcs = processes.filter(
+        (p) => p.sequenceOrder > currentProc.sequenceOrder
       );
-      if (downstreamStarted) {
+      const downstreamHasActiveWork = downstreamProcs.some((p) => {
+        const hasActiveVisit = visits.some(
+          (v) => v.orderProcessId === p.id && v.status !== "REVERSED"
+        );
+        return (
+          hasActiveVisit ||
+          p.status === "CLOSED" ||
+          p.status === "PARTIAL_RETURN" ||
+          p.returnedMetalWeight.gt(ZERO) ||
+          p.extraReturnedMetalWeight.gt(ZERO) ||
+          p.closedLossWeight.gt(ZERO)
+        );
+      });
+      if (downstreamHasActiveWork) {
         throw new ConflictError(
           `Cannot reverse ${currentProc.processType} visit: downstream process has already started`
+        );
+      }
+
+      const downstreamToPullBack = downstreamProcs.filter(
+        (p) =>
+          p.custodyMetalWeight.gt(ZERO) ||
+          p.status !== "PENDING" ||
+          p.issuedMetalWeight.gt(ZERO)
+      );
+      const totalDownstreamCustody = downstreamToPullBack.reduce(
+        (s, p) => roundInternal(s.add(p.custodyMetalWeight)),
+        ZERO
+      );
+      if (
+        totalDownstreamCustody.gt(
+          visit.metalOutWeight.add(new Decimal("0.0005"))
+        )
+      ) {
+        throw new ConflictError(
+          `Cannot reverse ${currentProc.processType} visit: downstream stage holds more gold (${totalDownstreamCustody.toFixed(
+            3
+          )}g) than transferred (${visit.metalOutWeight.toFixed(3)}g)`
         );
       }
 
@@ -3653,6 +3687,69 @@ export class ErpDomainService {
       );
 
       const now = new Date();
+      // 0. Pull back custody & reset any unstarted downstream stages (e.g. IN_PROGRESS with 0 active returns)
+      for (const dp of downstreamToPullBack) {
+        if (
+          dp.custodyMetalWeight.gt(ZERO) &&
+          dp.assignedKarigarId &&
+          dp.assignedKarigarId !== visit.karigarId
+        ) {
+          const downstreamCustodyAcct = await this.ensureSystemAccount(
+            tx,
+            validActor.organizationId,
+            `KARIGAR_CUSTODY_${dp.assignedKarigarId}`,
+            `Karigar Custody - ${dp.assignedKarigarId}`,
+            "KARIGAR_CUSTODY",
+            null,
+            dp.assignedKarigarId
+          );
+          const freshTargetKarigar = (await tx.getStockAccountById(
+            validActor.organizationId,
+            karigarCustodyAcct.id
+          ))!;
+          const pullFine = calculateFineEquivalent(
+            dp.custodyMetalWeight,
+            order.touchSnapshot
+          );
+          await this.postBalancedJournalEntry(tx, {
+            organizationId: validActor.organizationId,
+            actorId: validActor.userId,
+            transactionType: "CONTROLLED_REVERSAL",
+            businessDate,
+            purity,
+            physicalWeight: dp.custodyMetalWeight,
+            fineEquivalentWeight: pullFine,
+            sourceAccount: downstreamCustodyAcct,
+            destinationAccount: freshTargetKarigar,
+            sourceReference: `REV-BAG-${order.bagNumber}-${dp.processType}-CUST`,
+            reason: `Pull back ${dp.processType} custody (${dp.custodyMetalWeight.toFixed(
+              3
+            )}g) on reversal of ${currentProc.processType}: ${reason}`,
+            orderId: order.id,
+            orderProcessId: dp.id,
+            processVisitId: visit.id,
+            karigarId: visit.karigarId,
+            idempotencyKey: `rev_ds_cust_${input.idempotencyKey}_${dp.id}`,
+          });
+        }
+        await tx.updateOrderProcess({
+          ...dp,
+          status: "PENDING",
+          assignedKarigarId: null,
+          issuedMetalWeight: roundInternal(
+            Decimal.max(ZERO, dp.issuedMetalWeight.sub(dp.custodyMetalWeight))
+          ),
+          custodyMetalWeight: ZERO,
+          carriedStoneInWeight: ZERO,
+          carriedStoneOutWeight: ZERO,
+          latestGrossInWeight: ZERO,
+          latestGrossOutWeight: ZERO,
+          closedAt: null,
+          closedById: null,
+          updatedAt: now,
+        });
+      }
+
       // 1. Reverse extra metal return if posted
       if (visit.extraMetalReturnedWeight.gt(ZERO)) {
         const extraPurity = visit.extraMetalPurityId
@@ -3886,6 +3983,10 @@ export class ErpDomainService {
         extraReturnedMetalWeight: restoredExtra,
         closedLossWeight: restoredLoss,
         custodyMetalWeight: restoredCustody,
+        latestGrossOutWeight:
+          remainingActiveVisits.length > 0
+            ? remainingActiveVisits[remainingActiveVisits.length - 1].grossOutWeight
+            : ZERO,
         closedAt: null,
         closedById: null,
         updatedAt: now,
