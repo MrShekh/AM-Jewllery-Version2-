@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyAutoDecimalKey,
   formatDigitsToWeight,
+  formatWeightUnitHint,
   parsePastedWeight,
   parseWeightToDigits,
 } from "../lib/auto-decimal-weight";
@@ -116,5 +117,17 @@ describe("Auto 3-Decimal (ATM-style) No-Dot Weight Entry", () => {
       digits: "14005",
     });
     expect(formatDigitsToWeight("14005", false)).toBe("14.005");
+  });
+
+  it("formats clear live mg/g unit hint strings for focused weight inputs", () => {
+    expect(formatWeightUnitHint("")).toContain("5 mg");
+    expect(formatWeightUnitHint("0.005")).toBe("= 5 mg (0.005 g)");
+    expect(formatWeightUnitHint("0.050")).toBe("= 50 mg (0.050 g)");
+    expect(formatWeightUnitHint("0.500")).toBe("= 500 mg (0.500 g)");
+    expect(formatWeightUnitHint("5.000")).toBe("= 5 g");
+    expect(formatWeightUnitHint("5.425")).toBe("= 5 g 425 mg");
+    expect(formatWeightUnitHint("500.000")).toBe("= 500 g");
+    expect(formatWeightUnitHint("-0.150")).toBe("= -150 mg (-0.150 g)");
+    expect(formatWeightUnitHint("0.000")).toBe("= 0 g");
   });
 });

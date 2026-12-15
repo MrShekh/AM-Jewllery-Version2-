@@ -186,3 +186,28 @@ export function setReactControlledInputValue(
   }
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+export function formatWeightUnitHint(value: string): string {
+  if (!value.trim()) {
+    return "No-dot mode: 5 → 5 mg • 500 → 500 mg • 5000 → 5 g";
+  }
+  const { negative, digits } = parseWeightToDigits(value);
+  if (!digits) {
+    return "= 0 g";
+  }
+  const totalMg = Number(digits);
+  if (!Number.isFinite(totalMg) || totalMg === 0) {
+    return "= 0 g";
+  }
+  const grams = Math.floor(totalMg / 1000);
+  const mg = totalMg % 1000;
+  const sign = negative ? "-" : "";
+  if (grams === 0) {
+    const padded = String(mg).padStart(3, "0");
+    return `= ${sign}${mg} mg (${sign}0.${padded} g)`;
+  }
+  if (mg === 0) {
+    return `= ${sign}${grams} g`;
+  }
+  return `= ${sign}${grams} g ${mg} mg`;
+}

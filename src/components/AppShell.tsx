@@ -46,6 +46,7 @@ import {
   AUTO_DECIMAL_STORAGE_KEY,
   allowsNegativeWeight,
   applyAutoDecimalKey,
+  formatWeightUnitHint,
   isAutoDecimalWeightInput,
   parsePastedWeight,
   setReactControlledInputValue,
@@ -115,6 +116,12 @@ export const AppShell: React.FC<{
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [autoDecimalEnabled, setAutoDecimalEnabled] = useState(true);
+  const [weightHint, setWeightHint] = useState<{
+    text: string;
+    top: number;
+    left: number;
+    hasValue: boolean;
+  } | null>(null);
   const [goChordActive, setGoChordActive] = useState(false);
   const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
   const goChordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -412,17 +419,46 @@ export const AppShell: React.FC<{
 
   // Global ATM-style 3-decimal no-dot weight entry for all gram inputs (step="0.001" | "0.0001")
   useEffect(() => {
-    if (!autoDecimalEnabled) return;
+    if (!autoDecimalEnabled) {
+      setWeightHint(null);
+      return;
+    }
     const replaceOnFirstDigitMap = new WeakMap<HTMLInputElement, boolean>();
+    let activeInput: HTMLInputElement | null = null;
+
+    const syncHint = (el: HTMLInputElement | null) => {
+      if (!el || !document.contains(el)) {
+        setWeightHint(null);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const showAbove = rect.bottom + 34 > vh && rect.top > 36;
+      const top = showAbove ? rect.top - 28 : rect.bottom + 4;
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - 270));
+      setWeightHint({
+        text: formatWeightUnitHint(el.value),
+        top,
+        left,
+        hasValue: el.value.trim() !== "",
+      });
+    };
 
     const handleFocusIn = (e: FocusEvent) => {
       if (!isAutoDecimalWeightInput(e.target)) return;
+      activeInput = e.target;
       replaceOnFirstDigitMap.set(e.target, e.target.value.trim() !== "");
+      syncHint(e.target);
     };
 
     const handleFocusOut = (e: FocusEvent) => {
       if (e.target instanceof HTMLInputElement) {
         replaceOnFirstDigitMap.delete(e.target);
+        if (activeInput === e.target) {
+          activeInput = null;
+          setWeightHint(null);
+        }
       }
     };
 
@@ -441,6 +477,8 @@ export const AppShell: React.FC<{
       if (res.nextValue !== el.value) {
         setReactControlledInputValue(el, res.nextValue);
       }
+      activeInput = el;
+      syncHint(el);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -471,6 +509,19 @@ export const AppShell: React.FC<{
       e.preventDefault();
       replaceOnFirstDigitMap.set(e.target, false);
       setReactControlledInputValue(e.target, parsed);
+      activeInput = e.target;
+      syncHint(e.target);
+    };
+
+    const handleInput = (e: Event) => {
+      if (!isAutoDecimalWeightInput(e.target)) return;
+      if (activeInput === e.target) {
+        syncHint(e.target);
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      if (activeInput) syncHint(activeInput);
     };
 
     document.addEventListener("focusin", handleFocusIn);
@@ -478,12 +529,19 @@ export const AppShell: React.FC<{
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("beforeinput", handleBeforeInput);
     document.addEventListener("paste", handlePaste);
+    document.addEventListener("input", handleInput);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
     return () => {
+      setWeightHint(null);
       document.removeEventListener("focusin", handleFocusIn);
       document.removeEventListener("focusout", handleFocusOut);
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("beforeinput", handleBeforeInput);
       document.removeEventListener("paste", handlePaste);
+      document.removeEventListener("input", handleInput);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
     };
   }, [autoDecimalEnabled]);
 
@@ -1150,7 +1208,7 @@ export const AppShell: React.FC<{
             <button
               type="button"
               onClick={toggleAutoDecimalMode}
-              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold border rounded-xs cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold border rounded-xs cursor-pointer transition-colors ${
                 autoDecimalEnabled
                   ? "text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-300"
                   : "text-slate-600 bg-slate-100 hover:bg-slate-200 border-slate-300"
@@ -1161,7 +1219,7 @@ export const AppShell: React.FC<{
                   : "Auto-Decimal Weight Mode (OFF): Normal typing with decimal point. Click to turn ON no-dot entry (5000 -> 5.000g)."
               }
             >
-              <span className="font-mono">0.000</span>
+              <span className="font-mono">Auto 0.000</span>
               <span
                 className={`px-1 rounded-xs text-[10px] ${
                   autoDecimalEnabled
@@ -1537,6 +1595,20 @@ export const AppShell: React.FC<{
 
       {/* Step-by-Step Software Help Modal */}
       <HelpGuideModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+
+      {/* Live Floating Weight Unit Indicator Pill (mg / g) */}
+      {weightHint && (
+        <div
+          style={{ top: weightHint.top, left: weightHint.left }}
+          className={`no-print hide-on-print fixed z-[70] pointer-events-none px-2 py-0.5 rounded-xs shadow-md border text-[11px] font-mono font-bold whitespace-nowrap ${
+            weightHint.hasValue
+              ? "bg-emerald-900 text-emerald-50 border-emerald-500"
+              : "bg-slate-800 text-slate-100 border-slate-600"
+          }`}
+        >
+          {weightHint.text}
+        </div>
+      )}
 
       {/* Go-To Chord Helper Toast */}
       {goChordActive && (
