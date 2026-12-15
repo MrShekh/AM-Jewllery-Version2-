@@ -42,6 +42,14 @@ import {
   SHORTCUT_GROUPS,
   isMacPlatform,
 } from "@/lib/keyboard-shortcuts";
+import {
+  AUTO_DECIMAL_STORAGE_KEY,
+  allowsNegativeWeight,
+  applyAutoDecimalKey,
+  isAutoDecimalWeightInput,
+  parsePastedWeight,
+  setReactControlledInputValue,
+} from "@/lib/auto-decimal-weight";
 
 export interface AppShellUser {
   userId: string;
@@ -106,6 +114,7 @@ export const AppShell: React.FC<{
   >([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [autoDecimalEnabled, setAutoDecimalEnabled] = useState(true);
   const [goChordActive, setGoChordActive] = useState(false);
   const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
   const goChordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -113,7 +122,27 @@ export const AppShell: React.FC<{
 
   useEffect(() => {
     setIsMac(isMacPlatform());
+    try {
+      const saved = window.localStorage.getItem(AUTO_DECIMAL_STORAGE_KEY);
+      if (saved === "0") {
+        setAutoDecimalEnabled(false);
+      }
+    } catch {
+      // ignore localStorage access failures
+    }
   }, []);
+
+  const toggleAutoDecimalMode = () => {
+    setAutoDecimalEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTO_DECIMAL_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     installMutationCacheInvalidator();
@@ -380,6 +409,83 @@ export const AppShell: React.FC<{
       window.removeEventListener("keydown", handleShortcutKeyDown);
     };
   }, [router, quickSearchOpen, shortcutsOpen, scannerModalOpen, helpOpen]);
+
+  // Global ATM-style 3-decimal no-dot weight entry for all gram inputs (step="0.001" | "0.0001")
+  useEffect(() => {
+    if (!autoDecimalEnabled) return;
+    const replaceOnFirstDigitMap = new WeakMap<HTMLInputElement, boolean>();
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (!isAutoDecimalWeightInput(e.target)) return;
+      replaceOnFirstDigitMap.set(e.target, e.target.value.trim() !== "");
+    };
+
+    const handleFocusOut = (e: FocusEvent) => {
+      if (e.target instanceof HTMLInputElement) {
+        replaceOnFirstDigitMap.delete(e.target);
+      }
+    };
+
+    const runKey = (el: HTMLInputElement, key: string, ev: Event) => {
+      const res = applyAutoDecimalKey(
+        {
+          value: el.value,
+          replaceOnFirstDigit: replaceOnFirstDigitMap.get(el) ?? false,
+          allowNegative: allowsNegativeWeight(el),
+        },
+        key
+      );
+      if (!res.handled) return;
+      ev.preventDefault();
+      replaceOnFirstDigitMap.set(el, res.nextReplaceOnFirstDigit);
+      if (res.nextValue !== el.value) {
+        setReactControlledInputValue(el, res.nextValue);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!isAutoDecimalWeightInput(e.target)) return;
+      runKey(e.target, e.key, e);
+    };
+
+    const handleBeforeInput = (e: InputEvent) => {
+      if (e.defaultPrevented || !isAutoDecimalWeightInput(e.target)) return;
+      let mappedKey: string | null = null;
+      if (e.inputType === "insertText" && e.data && e.data.length === 1) {
+        mappedKey = e.data;
+      } else if (e.inputType === "deleteContentBackward") {
+        mappedKey = "Backspace";
+      } else if (e.inputType === "deleteContentForward") {
+        mappedKey = "Delete";
+      }
+      if (!mappedKey) return;
+      runKey(e.target, mappedKey, e);
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      if (!isAutoDecimalWeightInput(e.target)) return;
+      const text = e.clipboardData?.getData("text") ?? "";
+      const parsed = parsePastedWeight(text, allowsNegativeWeight(e.target));
+      if (parsed === null) return;
+      e.preventDefault();
+      replaceOnFirstDigitMap.set(e.target, false);
+      setReactControlledInputValue(e.target, parsed);
+    };
+
+    document.addEventListener("focusin", handleFocusIn);
+    document.addEventListener("focusout", handleFocusOut);
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("beforeinput", handleBeforeInput);
+    document.addEventListener("paste", handlePaste);
+    return () => {
+      document.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener("focusout", handleFocusOut);
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("beforeinput", handleBeforeInput);
+      document.removeEventListener("paste", handlePaste);
+    };
+  }, [autoDecimalEnabled]);
 
   // Lazy-load data for Global Quick Search only when opened
   useEffect(() => {
@@ -1039,6 +1145,32 @@ export const AppShell: React.FC<{
               <kbd className="px-1.5 py-0.2 bg-white border border-slate-300 rounded-xs text-[10px] font-mono text-slate-600">
                 {isMac ? "⌘K" : "Ctrl+K"}
               </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleAutoDecimalMode}
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold border rounded-xs cursor-pointer transition-colors ${
+                autoDecimalEnabled
+                  ? "text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-300"
+                  : "text-slate-600 bg-slate-100 hover:bg-slate-200 border-slate-300"
+              }`}
+              title={
+                autoDecimalEnabled
+                  ? "Auto-Decimal Weight Mode (ON): Type digits without dot — 5 -> 0.005g, 50 -> 0.050g, 500 -> 0.500g, 5000 -> 5.000g, 100000 -> 100.000g. Click to switch to normal dot entry."
+                  : "Auto-Decimal Weight Mode (OFF): Normal typing with decimal point. Click to turn ON no-dot entry (5000 -> 5.000g)."
+              }
+            >
+              <span className="font-mono">0.000</span>
+              <span
+                className={`px-1 rounded-xs text-[10px] ${
+                  autoDecimalEnabled
+                    ? "bg-emerald-700 text-white"
+                    : "bg-slate-500 text-white"
+                }`}
+              >
+                {autoDecimalEnabled ? "ON" : "OFF"}
+              </span>
             </button>
 
             <button
