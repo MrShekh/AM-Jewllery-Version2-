@@ -137,18 +137,73 @@ export const AppShell: React.FC<{
     } catch {
       // ignore localStorage access failures
     }
+
+    let active = true;
+    const syncFromOrg = async () => {
+      try {
+        const res = await fetch("/api/org-preferences", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          autoDecimalWeightEnabled?: boolean;
+        };
+        if (
+          active &&
+          data.ok &&
+          typeof data.autoDecimalWeightEnabled === "boolean"
+        ) {
+          setAutoDecimalEnabled(data.autoDecimalWeightEnabled);
+          try {
+            window.localStorage.setItem(
+              AUTO_DECIMAL_STORAGE_KEY,
+              data.autoDecimalWeightEnabled ? "1" : "0"
+            );
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        // ignore network hiccups
+      }
+    };
+
+    void syncFromOrg();
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === AUTO_DECIMAL_STORAGE_KEY && e.newValue !== null) {
+        setAutoDecimalEnabled(e.newValue !== "0");
+      }
+    };
+    const handleFocusOrVis = () => {
+      if (document.visibilityState === "hidden") return;
+      void syncFromOrg();
+    };
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("focus", handleFocusOrVis);
+    document.addEventListener("visibilitychange", handleFocusOrVis);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus", handleFocusOrVis);
+      document.removeEventListener("visibilitychange", handleFocusOrVis);
+    };
   }, []);
 
   const toggleAutoDecimalMode = () => {
-    setAutoDecimalEnabled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(AUTO_DECIMAL_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    const next = !autoDecimalEnabled;
+    setAutoDecimalEnabled(next);
+    try {
+      window.localStorage.setItem(AUTO_DECIMAL_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+    if (actor.role === "OWNER_ADMIN" || actor.role === "OPERATOR") {
+      void fetch("/api/org-preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoDecimalWeightEnabled: next }),
+      }).catch(() => {});
+    }
   };
 
   useEffect(() => {
@@ -1167,7 +1222,7 @@ export const AppShell: React.FC<{
                   <ChevronDown className="w-3 h-3" />
                 </button>
                 {moreMenuOpen && (
-                  <div className="absolute left-0 mt-1 w-56 bg-white border border-slate-200 rounded-xs shadow-lg py-1 z-50">
+                  <div className="absolute left-0 mt-1 w-64 bg-white border border-slate-200 rounded-xs shadow-lg py-1 z-50">
                     {secondaryItems.map((sub) => {
                       const SubIcon = sub.icon;
                       return (
@@ -1182,6 +1237,38 @@ export const AppShell: React.FC<{
                         </Link>
                       );
                     })}
+                    <div className="border-t border-slate-200 mt-1 pt-1 px-2 pb-1">
+                      <button
+                        type="button"
+                        onClick={toggleAutoDecimalMode}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xs text-xs font-semibold cursor-pointer transition-colors ${
+                          autoDecimalEnabled
+                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border border-emerald-200"
+                            : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200"
+                        }`}
+                        title={
+                          autoDecimalEnabled
+                            ? "Universal No-Dot Weight Mode (ON for all pages & devices): 5 -> 5 mg, 500 -> 500 mg, 5000 -> 5 g. Click to switch OFF everywhere."
+                            : "Universal No-Dot Weight Mode (OFF everywhere): Normal dot entry. Click to turn ON for all pages & devices."
+                        }
+                      >
+                        <span className="text-left">
+                          <span className="block font-bold">Auto Weight (0.000)</span>
+                          <span className="block text-[10px] font-normal text-slate-500">
+                            Universal (all pages &amp; devices)
+                          </span>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-bold ${
+                            autoDecimalEnabled
+                              ? "bg-emerald-700 text-white"
+                              : "bg-slate-500 text-white"
+                          }`}
+                        >
+                          {autoDecimalEnabled ? "ON" : "OFF"}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1203,32 +1290,6 @@ export const AppShell: React.FC<{
               <kbd className="px-1.5 py-0.2 bg-white border border-slate-300 rounded-xs text-[10px] font-mono text-slate-600">
                 {isMac ? "⌘K" : "Ctrl+K"}
               </kbd>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleAutoDecimalMode}
-              className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold border rounded-xs cursor-pointer transition-colors ${
-                autoDecimalEnabled
-                  ? "text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-300"
-                  : "text-slate-600 bg-slate-100 hover:bg-slate-200 border-slate-300"
-              }`}
-              title={
-                autoDecimalEnabled
-                  ? "Auto-Decimal Weight Mode (ON): Type digits without dot — 5 -> 0.005g, 50 -> 0.050g, 500 -> 0.500g, 5000 -> 5.000g, 100000 -> 100.000g. Click to switch to normal dot entry."
-                  : "Auto-Decimal Weight Mode (OFF): Normal typing with decimal point. Click to turn ON no-dot entry (5000 -> 5.000g)."
-              }
-            >
-              <span className="font-mono">Auto 0.000</span>
-              <span
-                className={`px-1 rounded-xs text-[10px] ${
-                  autoDecimalEnabled
-                    ? "bg-emerald-700 text-white"
-                    : "bg-slate-500 text-white"
-                }`}
-              >
-                {autoDecimalEnabled ? "ON" : "OFF"}
-              </span>
             </button>
 
             <button
@@ -1298,6 +1359,17 @@ export const AppShell: React.FC<{
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={toggleAutoDecimalMode}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xs text-[11px] font-bold whitespace-nowrap border cursor-pointer ${
+              autoDecimalEnabled
+                ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                : "bg-white border-slate-300 text-slate-600"
+            }`}
+          >
+            <span>Auto 0.000: {autoDecimalEnabled ? "ON" : "OFF"}</span>
+          </button>
         </nav>
 
         {scanBanner && (
