@@ -18,6 +18,7 @@ import {
   CalendarClock,
   Printer,
   Search,
+  Smartphone,
   X,
 } from "lucide-react";
 import { PROCESS_DISPLAY_LABELS, ProcessType } from "@/lib/domain/types";
@@ -329,14 +330,26 @@ export default function DashboardPage() {
               Live fine-gold balances across your locker, customers, and karigars.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadData(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 shadow-2xs cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            {user.role === "OWNER_ADMIN" && (
+              <Link
+                href="/owner"
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 shadow-2xs"
+                title="Open Mobile-First Owner Dashboard (Home + View-Only Customer App Orders)"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span>Phone View</span>
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadData(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 shadow-2xs cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {/* Delivery Deadline Alerts Banner */}

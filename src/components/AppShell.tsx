@@ -27,6 +27,7 @@ import {
   Search,
   Keyboard,
   HelpCircle,
+  Smartphone,
 } from "lucide-react";
 import jsQR from "jsqr";
 import { StagingBanner } from "@/components/StagingBanner";
@@ -803,6 +804,15 @@ export const AppShell: React.FC<{
   ];
 
   const secondaryItems = [
+    ...(actor.role === "OWNER_ADMIN"
+      ? [
+          {
+            href: "/owner",
+            label: "Owner Phone Dashboard",
+            icon: Smartphone,
+          },
+        ]
+      : []),
     {
       href: "/app-orders",
       label: "App Orders",
