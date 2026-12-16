@@ -1390,13 +1390,48 @@ export class ErpDomainService {
             tx.listProcessLossRecords(validActor.organizationId, order.id),
           ]);
 
-          const hasRecoveredLoss = lossRecords.some(
-            (l) => l.eligibilityStatus === "ELIGIBLE"
-          );
-          if (hasRecoveredLoss) {
-            throw new ConflictError(
-              "Cannot change order karat after karigar loss has already been recovered or written off"
+          const lockFittingWriteOffsToRecalc: Array<
+            Awaited<ReturnType<typeof tx.listLossWriteOffs>>[number]
+          > = [];
+          for (const l of lossRecords) {
+            if (l.eligibilityStatus === "VOIDED") continue;
+            const [allocs, writeOffs, makingDeds] = await Promise.all([
+              tx.listRecoveryAllocations(validActor.organizationId, {
+                processLossRecordId: l.id,
+              }),
+              tx.listLossWriteOffs(validActor.organizationId, {
+                processLossRecordId: l.id,
+              }),
+              tx.listMakingDeductionAllocations(validActor.organizationId, {
+                processLossRecordId: l.id,
+              }),
+            ]);
+            const hasActiveRecovery = allocs.some((a) => a.status === "ACTIVE");
+            const hasActiveMakingDed = makingDeds.some(
+              (m) => m.status === "ACTIVE"
             );
+            const activeWriteOffs = writeOffs.filter(
+              (w) => w.status === "ACTIVE"
+            );
+            const hasSettledOrManualWriteOff = activeWriteOffs.some(
+              (w) =>
+                !(
+                  w.reason.startsWith("LOCK_FITTING_RETURN:") &&
+                  !w.recoverySettlementId
+                )
+            );
+            if (
+              hasActiveRecovery ||
+              hasActiveMakingDed ||
+              hasSettledOrManualWriteOff
+            ) {
+              throw new ConflictError(
+                "Cannot change order karat after karigar loss has already been recovered or written off"
+              );
+            }
+            for (const w of activeWriteOffs) {
+              lockFittingWriteOffsToRecalc.push(w);
+            }
           }
 
           const hasCrossPurityExtra = visits.some(
@@ -1682,6 +1717,20 @@ export class ErpDomainService {
               fineEquivalentLossWeight: origFine,
               updatedAt: new Date(),
             });
+          }
+
+          if (oldPurity.touchPercent.gt(ZERO)) {
+            for (const w of lockFittingWriteOffsToRecalc) {
+              const nextFine = roundInternal(
+                w.writtenOffFineWeight
+                  .mul(purity.touchPercent)
+                  .div(oldPurity.touchPercent)
+              );
+              await tx.updateLossWriteOff({
+                ...w,
+                writtenOffFineWeight: nextFine,
+              });
+            }
           }
         }
       }

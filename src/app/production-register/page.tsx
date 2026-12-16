@@ -5544,6 +5544,16 @@ function ProductionRegisterContent() {
                     </div>
                   </div>
                 </div>
+                {actionError && (
+                  <div className="p-2.5 bg-red-50 border border-red-300 text-red-900 text-xs font-medium rounded-xs">
+                    {actionError}
+                  </div>
+                )}
+                {actionSuccess && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-medium rounded-xs">
+                    {actionSuccess}
+                  </div>
+                )}
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     type="submit"

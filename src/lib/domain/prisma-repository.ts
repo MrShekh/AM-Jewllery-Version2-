@@ -1413,6 +1413,7 @@ export class PrismaErpRepository implements ErpRepository {
         const w = await ptx.lossWriteOff.update({
           where: { id: writeOff.id },
           data: {
+            writtenOffFineWeight: writeOff.writtenOffFineWeight.toFixed(6),
             status: writeOff.status,
             reversedAt: writeOff.reversedAt,
             reversalReason: writeOff.reversalReason,
