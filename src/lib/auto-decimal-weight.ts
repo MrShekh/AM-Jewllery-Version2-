@@ -56,33 +56,40 @@ export function applyAutoDecimalKey(
     value: string;
     replaceOnFirstDigit: boolean;
     allowNegative: boolean;
+    pendingNegative?: boolean;
   },
   key: string
 ): {
   handled: boolean;
   nextValue: string;
   nextReplaceOnFirstDigit: boolean;
+  nextPendingNegative: boolean;
 } {
   const { value, replaceOnFirstDigit, allowNegative } = params;
+  const pendingNegative = Boolean(params.pendingNegative) && allowNegative;
 
   if (/^[0-9]$/.test(key)) {
     if (replaceOnFirstDigit) {
+      const isZero = key === "0";
       return {
         handled: true,
-        nextValue: key === "0" ? "0.000" : formatDigitsToWeight(key, false),
+        nextValue: isZero ? "0.000" : formatDigitsToWeight(key, pendingNegative),
         nextReplaceOnFirstDigit: false,
+        nextPendingNegative: isZero ? pendingNegative : false,
       };
     }
     const { negative, digits } = parseWeightToDigits(value);
     const combined = digits + key;
-    const nextValue =
-      combined.replace(/^0+/, "") === ""
-        ? "0.000"
-        : formatDigitsToWeight(combined, negative);
+    const allZero = combined.replace(/^0+/, "") === "";
+    const useNegative = negative || (!digits && pendingNegative);
+    const nextValue = allZero
+      ? "0.000"
+      : formatDigitsToWeight(combined, useNegative);
     return {
       handled: true,
       nextValue,
       nextReplaceOnFirstDigit: false,
+      nextPendingNegative: allZero ? pendingNegative : false,
     };
   }
 
@@ -94,6 +101,7 @@ export function applyAutoDecimalKey(
       handled: true,
       nextValue,
       nextReplaceOnFirstDigit: false,
+      nextPendingNegative: false,
     };
   }
 
@@ -102,6 +110,7 @@ export function applyAutoDecimalKey(
       handled: true,
       nextValue: "",
       nextReplaceOnFirstDigit: false,
+      nextPendingNegative: false,
     };
   }
 
@@ -111,20 +120,25 @@ export function applyAutoDecimalKey(
         handled: true,
         nextValue: value,
         nextReplaceOnFirstDigit: replaceOnFirstDigit,
+        nextPendingNegative: false,
       };
     }
     const { negative, digits } = parseWeightToDigits(value);
-    if (!digits) {
+    if (!digits || replaceOnFirstDigit) {
+      // Nothing typed yet (or box about to be overwritten): remember the minus
+      // sign so the NEXT digits become a negative weight (e.g. - 5 0 0 => -0.500).
       return {
         handled: true,
         nextValue: value,
         nextReplaceOnFirstDigit: replaceOnFirstDigit,
+        nextPendingNegative: !pendingNegative,
       };
     }
     return {
       handled: true,
       nextValue: formatDigitsToWeight(digits, !negative),
       nextReplaceOnFirstDigit: false,
+      nextPendingNegative: false,
     };
   }
 
@@ -133,7 +147,8 @@ export function applyAutoDecimalKey(
     return {
       handled: true,
       nextValue: negative && digits ? formatDigitsToWeight(digits, false) : value,
-      nextReplaceOnFirstDigit: false,
+      nextReplaceOnFirstDigit: replaceOnFirstDigit,
+      nextPendingNegative: false,
     };
   }
 
@@ -142,6 +157,7 @@ export function applyAutoDecimalKey(
       handled: true,
       nextValue: value,
       nextReplaceOnFirstDigit: replaceOnFirstDigit,
+      nextPendingNegative: pendingNegative,
     };
   }
 
@@ -149,6 +165,7 @@ export function applyAutoDecimalKey(
     handled: false,
     nextValue: value,
     nextReplaceOnFirstDigit: replaceOnFirstDigit,
+    nextPendingNegative: pendingNegative,
   };
 }
 
@@ -187,11 +204,17 @@ export function setReactControlledInputValue(
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-export function formatWeightUnitHint(value: string): string {
+export function formatWeightUnitHint(
+  value: string,
+  pendingNegative = false
+): string {
+  const { negative, digits } = parseWeightToDigits(value);
+  if (pendingNegative && !digits) {
+    return "Minus (-) active — type digits (e.g. 500 → -500 mg)";
+  }
   if (!value.trim()) {
     return "No-dot mode: 5 → 5 mg • 500 → 500 mg • 5000 → 5 g";
   }
-  const { negative, digits } = parseWeightToDigits(value);
   if (!digits) {
     return "= 0 g";
   }

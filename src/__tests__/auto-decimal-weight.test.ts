@@ -13,16 +13,18 @@ function typeSequence(
 ): string {
   let value = opts?.initial ?? "";
   let replaceOnFirstDigit = opts?.replaceOnFirstDigit ?? false;
+  let pendingNegative = false;
   const allowNegative = opts?.allowNegative ?? false;
 
   for (const key of keys) {
     const res = applyAutoDecimalKey(
-      { value, replaceOnFirstDigit, allowNegative },
+      { value, replaceOnFirstDigit, allowNegative, pendingNegative },
       key
     );
     if (res.handled) {
       value = res.nextValue;
       replaceOnFirstDigit = res.nextReplaceOnFirstDigit;
+      pendingNegative = res.nextPendingNegative;
     }
   }
   return value;
@@ -81,7 +83,7 @@ describe("Auto 3-Decimal (ATM-style) No-Dot Weight Entry", () => {
     ).toBe("0.542");
   });
 
-  it("supports negative sign only when input allows negative weights", () => {
+  it("supports negative sign before or after digits only when input allows negative weights", () => {
     expect(
       typeSequence(["1", "5", "0", "-"], { allowNegative: true })
     ).toBe("-0.150");
@@ -91,6 +93,34 @@ describe("Auto 3-Decimal (ATM-style) No-Dot Weight Entry", () => {
     expect(
       typeSequence(["1", "5", "0", "-"], { allowNegative: false })
     ).toBe("0.150");
+    // Leading minus on empty input (e.g. Stone / AD / Meena deduction in Billing)
+    expect(
+      typeSequence(["-", "5", "0", "0"], { allowNegative: true })
+    ).toBe("-0.500");
+    // Leading minus on pre-filled "0" input (exact Billing default)
+    expect(
+      typeSequence(["-", "1", "5", "0"], {
+        initial: "0",
+        replaceOnFirstDigit: true,
+        allowNegative: true,
+      })
+    ).toBe("-0.150");
+    // Leading minus followed by leading zero
+    expect(
+      typeSequence(["-", "0", "5", "0"], {
+        initial: "0",
+        replaceOnFirstDigit: true,
+        allowNegative: true,
+      })
+    ).toBe("-0.050");
+    // Pressing minus twice cancels negative mode
+    expect(
+      typeSequence(["-", "-", "5", "0", "0"], { allowNegative: true })
+    ).toBe("0.500");
+    // Leading minus ignored when negative weights are disallowed
+    expect(
+      typeSequence(["-", "5", "0", "0"], { allowNegative: false })
+    ).toBe("0.500");
   });
 
   it("ignores stray dot/comma and lets navigation keys pass through", () => {
@@ -129,5 +159,6 @@ describe("Auto 3-Decimal (ATM-style) No-Dot Weight Entry", () => {
     expect(formatWeightUnitHint("500.000")).toBe("= 500 g");
     expect(formatWeightUnitHint("-0.150")).toBe("= -150 mg (-0.150 g)");
     expect(formatWeightUnitHint("0.000")).toBe("= 0 g");
+    expect(formatWeightUnitHint("0", true)).toContain("Minus (-)");
   });
 });

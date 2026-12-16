@@ -480,6 +480,7 @@ export const AppShell: React.FC<{
       return;
     }
     const replaceOnFirstDigitMap = new WeakMap<HTMLInputElement, boolean>();
+    const pendingNegativeMap = new WeakMap<HTMLInputElement, boolean>();
     let activeInput: HTMLInputElement | null = null;
 
     const syncHint = (el: HTMLInputElement | null) => {
@@ -493,11 +494,12 @@ export const AppShell: React.FC<{
       const showAbove = rect.bottom + 34 > vh && rect.top > 36;
       const top = showAbove ? rect.top - 28 : rect.bottom + 4;
       const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - 270));
+      const isPendingNeg = pendingNegativeMap.get(el) ?? false;
       setWeightHint({
-        text: formatWeightUnitHint(el.value),
+        text: formatWeightUnitHint(el.value, isPendingNeg),
         top,
         left,
-        hasValue: el.value.trim() !== "",
+        hasValue: el.value.trim() !== "" || isPendingNeg,
       });
     };
 
@@ -505,12 +507,14 @@ export const AppShell: React.FC<{
       if (!isAutoDecimalWeightInput(e.target)) return;
       activeInput = e.target;
       replaceOnFirstDigitMap.set(e.target, e.target.value.trim() !== "");
+      pendingNegativeMap.delete(e.target);
       syncHint(e.target);
     };
 
     const handleFocusOut = (e: FocusEvent) => {
       if (e.target instanceof HTMLInputElement) {
         replaceOnFirstDigitMap.delete(e.target);
+        pendingNegativeMap.delete(e.target);
         if (activeInput === e.target) {
           activeInput = null;
           setWeightHint(null);
@@ -524,12 +528,14 @@ export const AppShell: React.FC<{
           value: el.value,
           replaceOnFirstDigit: replaceOnFirstDigitMap.get(el) ?? false,
           allowNegative: allowsNegativeWeight(el),
+          pendingNegative: pendingNegativeMap.get(el) ?? false,
         },
         key
       );
       if (!res.handled) return;
       ev.preventDefault();
       replaceOnFirstDigitMap.set(el, res.nextReplaceOnFirstDigit);
+      pendingNegativeMap.set(el, res.nextPendingNegative);
       if (res.nextValue !== el.value) {
         setReactControlledInputValue(el, res.nextValue);
       }
@@ -564,6 +570,7 @@ export const AppShell: React.FC<{
       if (parsed === null) return;
       e.preventDefault();
       replaceOnFirstDigitMap.set(e.target, false);
+      pendingNegativeMap.delete(e.target);
       setReactControlledInputValue(e.target, parsed);
       activeInput = e.target;
       syncHint(e.target);
