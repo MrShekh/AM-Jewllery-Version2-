@@ -3609,13 +3609,16 @@ function ProductionRegisterContent() {
                         </button>
                       </div>
                     )}
-                  {(selectedOrderRow.order.status === "DELIVERED" ||
-                    selectedOrderRow.order.deliveryStatus === "DELIVERED" ||
-                    selectedOrderRow.order.billingStatus === "BILLED") && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-emerald-900">
-                        Billed &amp; Delivered
-                      </span>
+                  {selectedOrderRow.order.billingStatus === "BILLED" && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-emerald-900">
+                          Billed &amp; Delivered
+                        </div>
+                        <div className="text-[11px] text-emerald-700">
+                          Need to edit production? Cancel the bill in Bills first, then click Reopen to Production.
+                        </div>
+                      </div>
                       <a
                         href={`/billing?customerId=${selectedOrderRow.order.customerId}`}
                         className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xs"
@@ -3625,11 +3628,12 @@ function ProductionRegisterContent() {
                     </div>
                   )}
                   {selectedOrderRow.order.status === "COMPLETED" &&
-                    selectedOrderRow.order.deliveryStatus !== "DELIVERED" &&
                     selectedOrderRow.order.billingStatus !== "BILLED" && (
                     <div className="p-3 bg-blue-50 border border-blue-300 rounded-xs flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-blue-900">
-                        Order Completed — Ready for Billing &amp; Delivery
+                        {selectedOrderRow.order.deliveryStatus === "DELIVERED"
+                          ? "Bill Cancelled — Ready to Re-Bill or Reopen to Production"
+                          : "Order Completed — Ready for Billing & Delivery"}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
                         {actor.role === "OWNER_ADMIN" && (
@@ -3638,7 +3642,7 @@ function ProductionRegisterContent() {
                             disabled={submittingAction}
                             onClick={() => void handleReopenCompletedOrder()}
                             className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-950 border border-amber-400 text-xs font-semibold rounded-xs cursor-pointer"
-                            title="Move finished piece out of Finished Goods back into active production so you can Undo Last Step, Repair, or Edit Karat"
+                            title="Move finished piece back into active production so you can Undo Last Step, Repair, or Edit Karat"
                           >
                             ↩ Reopen to Production
                           </button>
@@ -3647,7 +3651,9 @@ function ProductionRegisterContent() {
                           href={`/billing?customerId=${selectedOrderRow.order.customerId}&orderIds=${selectedOrderRow.order.id}`}
                           className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xs"
                         >
-                          Create Bill
+                          {selectedOrderRow.order.deliveryStatus === "DELIVERED"
+                            ? "Re-Create Bill"
+                            : "Create Bill"}
                         </a>
                       </div>
                     </div>

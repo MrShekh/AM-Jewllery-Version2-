@@ -4612,14 +4612,12 @@ export class ErpDomainService {
           `Only COMPLETED orders can be reopened to production (Bag #${order.bagNumber} is ${order.status})`
         );
       }
-      if (
-        order.billingStatus === "BILLED" ||
-        order.deliveryStatus === "DELIVERED"
-      ) {
+      if (order.billingStatus === "BILLED") {
         throw new ConflictError(
-          `Cannot reopen Bag #${order.bagNumber}: order is already billed or delivered. Edit or cancel the bill instead.`
+          `Cannot reopen Bag #${order.bagNumber}: order still has an active bill. Cancel the bill in the Bills page first, then reopen.`
         );
       }
+      const wasDelivered = order.deliveryStatus === "DELIVERED";
 
       const [processes, allVisits, movements, lossRecords] = await Promise.all([
         tx.listOrderProcesses(validActor.organizationId, order.id),
@@ -4705,18 +4703,29 @@ export class ErpDomainService {
 
       const now = new Date();
       if (finishedNet.gt(ZERO)) {
-        const fgAcct = await this.ensureSystemAccount(
-          tx,
-          validActor.organizationId,
-          `FINISHED_GOODS_${purity.code}`,
-          `Finished Goods - ${purity.displayLabel}`,
-          "FINISHED_GOODS",
-          purity.id,
-          null
-        );
-        if (fgAcct.cachedPhysicalBalance.lt(finishedNet)) {
+        const sourceAcct = wasDelivered
+          ? await this.ensureSystemAccount(
+              tx,
+              validActor.organizationId,
+              `CUSTOMER_DELIVERED_${purity.code}`,
+              `Delivered to Customers - ${purity.displayLabel}`,
+              "CUSTOMER_DELIVERED",
+              purity.id,
+              null
+            )
+          : await this.ensureSystemAccount(
+              tx,
+              validActor.organizationId,
+              `FINISHED_GOODS_${purity.code}`,
+              `Finished Goods - ${purity.displayLabel}`,
+              "FINISHED_GOODS",
+              purity.id,
+              null
+            );
+        const sourceLabel = wasDelivered ? "Customer Delivered" : "Finished Goods";
+        if (sourceAcct.cachedPhysicalBalance.lt(finishedNet)) {
           throw new ConflictError(
-            `Cannot reopen Bag #${order.bagNumber}: insufficient Finished Goods balance in ${purity.displayLabel} (available ${fgAcct.cachedPhysicalBalance.toFixed(
+            `Cannot reopen Bag #${order.bagNumber}: insufficient ${sourceLabel} balance in ${purity.displayLabel} (available ${sourceAcct.cachedPhysicalBalance.toFixed(
               3
             )}g, required ${finishedNet.toFixed(3)}g)`
           );
@@ -4740,10 +4749,10 @@ export class ErpDomainService {
           purity,
           physicalWeight: finishedNet,
           fineEquivalentWeight: finishedFine,
-          sourceAccount: fgAcct,
+          sourceAccount: sourceAcct,
           destinationAccount: karigarCustodyAcct,
           sourceReference: `BAG-${order.bagNumber}-REOPEN`,
-          reason: `Reopened completed Bag #${order.bagNumber} back to production: ${reason}`,
+          reason: `Reopened completed Bag #${order.bagNumber} from ${sourceLabel} back to production: ${reason}`,
           orderId: order.id,
           orderProcessId:
             latestCompletionMov?.orderProcessId ?? fallbackProc?.id ?? null,
@@ -4792,6 +4801,11 @@ export class ErpDomainService {
       const updatedOrder = await tx.updateOrder({
         ...order,
         status: "IN_PROCESS",
+        deliveryStatus: "NOT_DELIVERED",
+        deliveredAt: null,
+        deliveredById: null,
+        billingStatus: "UNBILLED",
+        activeBillId: null,
         finishedGrossWeight: null,
         finishedStoneWeight: null,
         finishedNetMetalWeight: null,
@@ -4810,7 +4824,9 @@ export class ErpDomainService {
         action: "ORDER_REOPENED_FROM_COMPLETED",
         summary: `Reopened completed Bag #${order.bagNumber} (${finishedNet.toFixed(
           3
-        )}g net / ${finishedFine.toFixed(3)}g fine moved out of Finished Goods to ${finalKarigar.name}): ${reason}`,
+        )}g net / ${finishedFine.toFixed(3)}g fine moved out of ${
+          wasDelivered ? "Customer Delivered" : "Finished Goods"
+        } to ${finalKarigar.name}): ${reason}`,
         metadataJson: null,
         createdAt: now,
       });
