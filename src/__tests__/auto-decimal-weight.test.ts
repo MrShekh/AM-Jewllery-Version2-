@@ -93,6 +93,10 @@ describe("Auto 3-Decimal (ATM-style) No-Dot Weight Entry", () => {
     expect(
       typeSequence(["1", "5", "0", "-"], { allowNegative: false })
     ).toBe("0.150");
+    // Leading minus shows "-0.000" immediately before any digit is typed
+    expect(typeSequence(["-"], { initial: "0", replaceOnFirstDigit: true, allowNegative: true })).toBe("-0.000");
+    // Numpad Subtract key also works
+    expect(typeSequence(["Subtract", "5", "0", "0"], { initial: "0", replaceOnFirstDigit: true, allowNegative: true })).toBe("-0.500");
     // Leading minus on empty input (e.g. Stone / AD / Meena deduction in Billing)
     expect(
       typeSequence(["-", "5", "0", "0"], { allowNegative: true })

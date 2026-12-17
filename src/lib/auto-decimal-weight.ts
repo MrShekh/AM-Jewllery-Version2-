@@ -68,32 +68,47 @@ export function applyAutoDecimalKey(
   const { value, replaceOnFirstDigit, allowNegative } = params;
   const pendingNegative = Boolean(params.pendingNegative) && allowNegative;
 
-  if (/^[0-9]$/.test(key)) {
+  const normalizedKey =
+    key === "Subtract" || key === "−" || key === "–"
+      ? "-"
+      : key === "Add"
+      ? "+"
+      : key === "Decimal"
+      ? "."
+      : key;
+
+  if (/^[0-9]$/.test(normalizedKey)) {
     if (replaceOnFirstDigit) {
-      const isZero = key === "0";
+      const isZero = normalizedKey === "0";
       return {
         handled: true,
-        nextValue: isZero ? "0.000" : formatDigitsToWeight(key, pendingNegative),
+        nextValue: isZero
+          ? pendingNegative
+            ? "-0.000"
+            : "0.000"
+          : formatDigitsToWeight(normalizedKey, pendingNegative),
         nextReplaceOnFirstDigit: false,
         nextPendingNegative: isZero ? pendingNegative : false,
       };
     }
     const { negative, digits } = parseWeightToDigits(value);
-    const combined = digits + key;
+    const combined = digits + normalizedKey;
     const allZero = combined.replace(/^0+/, "") === "";
     const useNegative = negative || (!digits && pendingNegative);
     const nextValue = allZero
-      ? "0.000"
+      ? useNegative
+        ? "-0.000"
+        : "0.000"
       : formatDigitsToWeight(combined, useNegative);
     return {
       handled: true,
       nextValue,
       nextReplaceOnFirstDigit: false,
-      nextPendingNegative: allZero ? pendingNegative : false,
+      nextPendingNegative: allZero ? useNegative : false,
     };
   }
 
-  if (key === "Backspace") {
+  if (normalizedKey === "Backspace") {
     const { negative, digits } = parseWeightToDigits(value);
     const nextValue =
       digits.length <= 1 ? "" : formatDigitsToWeight(digits.slice(0, -1), negative);
@@ -105,7 +120,7 @@ export function applyAutoDecimalKey(
     };
   }
 
-  if (key === "Delete") {
+  if (normalizedKey === "Delete") {
     return {
       handled: true,
       nextValue: "",
@@ -114,7 +129,7 @@ export function applyAutoDecimalKey(
     };
   }
 
-  if (key === "-") {
+  if (normalizedKey === "-") {
     if (!allowNegative) {
       return {
         handled: true,
@@ -125,13 +140,15 @@ export function applyAutoDecimalKey(
     }
     const { negative, digits } = parseWeightToDigits(value);
     if (!digits || replaceOnFirstDigit) {
-      // Nothing typed yet (or box about to be overwritten): remember the minus
-      // sign so the NEXT digits become a negative weight (e.g. - 5 0 0 => -0.500).
+      // Nothing typed yet (or box about to be overwritten): show "-0.000" right
+      // inside the input so the minus sign is immediately visible, and apply "-"
+      // to the next digits typed (e.g. - 5 0 0 => -0.500).
+      const nextPending = !pendingNegative;
       return {
         handled: true,
-        nextValue: value,
-        nextReplaceOnFirstDigit: replaceOnFirstDigit,
-        nextPendingNegative: !pendingNegative,
+        nextValue: nextPending ? "-0.000" : "0.000",
+        nextReplaceOnFirstDigit: true,
+        nextPendingNegative: nextPending,
       };
     }
     return {
@@ -142,17 +159,22 @@ export function applyAutoDecimalKey(
     };
   }
 
-  if (key === "+") {
+  if (normalizedKey === "+") {
     const { negative, digits } = parseWeightToDigits(value);
     return {
       handled: true,
-      nextValue: negative && digits ? formatDigitsToWeight(digits, false) : value,
+      nextValue:
+        negative && digits
+          ? formatDigitsToWeight(digits, false)
+          : pendingNegative
+          ? "0.000"
+          : value,
       nextReplaceOnFirstDigit: replaceOnFirstDigit,
       nextPendingNegative: false,
     };
   }
 
-  if (key === "." || key === ",") {
+  if (normalizedKey === "." || normalizedKey === ",") {
     return {
       handled: true,
       nextValue: value,

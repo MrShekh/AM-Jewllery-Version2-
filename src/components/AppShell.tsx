@@ -546,7 +546,13 @@ export const AppShell: React.FC<{
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (!isAutoDecimalWeightInput(e.target)) return;
-      runKey(e.target, e.key, e);
+      const mappedKey =
+        e.code === "NumpadSubtract" || e.key === "Subtract"
+          ? "-"
+          : e.code === "NumpadAdd" || e.key === "Add"
+          ? "+"
+          : e.key;
+      runKey(e.target, mappedKey, e);
     };
 
     const handleBeforeInput = (e: InputEvent) => {
