@@ -824,6 +824,11 @@ export const AppShell: React.FC<{
             label: "Owner Phone Dashboard",
             icon: Smartphone,
           },
+          {
+            href: "/ai-assistant",
+            label: "AI Assistant (Staging)",
+            icon: Smartphone,
+          },
         ]
       : []),
     {
