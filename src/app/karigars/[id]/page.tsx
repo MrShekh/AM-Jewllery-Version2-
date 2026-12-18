@@ -49,6 +49,10 @@ interface KarigarProfileResponse {
     orderCount: number;
     rawLossWeight: string;
     fineLossWeight: string;
+    adPieces?: number;
+    adWeightGrams?: string;
+    klPieces?: number;
+    klWeightGrams?: string;
   }>;
   orders: Array<{
     orderProcessId: string;
@@ -58,6 +62,7 @@ interface KarigarProfileResponse {
     photoUrl?: string | null;
     customerId: string;
     customerName: string;
+    purityId?: string;
     purityLabel: string;
     karatLabel: string;
     orderStatus: string;
@@ -133,6 +138,11 @@ export default function KarigarProfilePage() {
   const [actor, setActor] = useState<AppShellUser | null>(() => getCachedActor());
   const [profile, setProfile] = useState<KarigarProfileResponse | null>(null);
   const [sheetFilter, setSheetFilter] = useState<string>("ALL");
+  const [karatFilter, setKaratFilter] = useState<string>("ALL");
+  const [stoneFilter, setStoneFilter] = useState<
+    "ALL" | "HAS_AD" | "HAS_KL" | "HAS_ANY_STONE" | "NO_STONE"
+  >("ALL");
+  const [processFilter, setProcessFilter] = useState<string>("ALL");
   const [orderViewTab, setOrderViewTab] = useState<"ACTIVE" | "PENDING" | "COMPLETED">("ACTIVE");
   const [orderSearch, setOrderSearch] = useState<string>("");
   const [showAllRecoveryRows, setShowAllRecoveryRows] = useState<boolean>(false);
@@ -140,6 +150,10 @@ export default function KarigarProfilePage() {
   const [printScope, setPrintScope] = useState<
     "ALL_IN_SHEET" | "COMPLETED_ONLY" | "ACTIVE_ONLY"
   >("ALL_IN_SHEET");
+  const [printKaratFilter, setPrintKaratFilter] = useState<string>("ALL");
+  const [printStoneFilter, setPrintStoneFilter] = useState<
+    "ALL" | "HAS_AD" | "HAS_KL" | "HAS_ANY_STONE" | "NO_STONE"
+  >("ALL");
   const [printWithPhotos, setPrintWithPhotos] = useState<boolean>(true);
   const [printSortBy, setPrintSortBy] = useState<
     "BAG_ASC" | "LOSS_DESC" | "LATEST"
@@ -208,12 +222,23 @@ export default function KarigarProfilePage() {
             "Selected Folder";
 
       const filteredOrders = profile.orders.filter((o) => {
-        if (printScope === "COMPLETED_ONLY") {
-          return o.processStatus === "CLOSED";
+        if (printScope === "COMPLETED_ONLY" && o.processStatus !== "CLOSED") {
+          return false;
         }
-        if (printScope === "ACTIVE_ONLY") {
-          return o.processStatus !== "CLOSED";
+        if (printScope === "ACTIVE_ONLY" && o.processStatus === "CLOSED") {
+          return false;
         }
+        if (printKaratFilter !== "ALL") {
+          const matchesId = o.purityId ? o.purityId === printKaratFilter : false;
+          const matchesLabel = o.purityLabel === printKaratFilter;
+          if (!matchesId && !matchesLabel) return false;
+        }
+        const hasAd = (o.adPieces || 0) > 0 || Number(o.adWeightGrams || 0) > 0;
+        const hasKl = (o.klPieces || 0) > 0 || Number(o.klWeightGrams || 0) > 0;
+        if (printStoneFilter === "HAS_AD" && !hasAd) return false;
+        if (printStoneFilter === "HAS_KL" && !hasKl) return false;
+        if (printStoneFilter === "HAS_ANY_STONE" && !hasAd && !hasKl) return false;
+        if (printStoneFilter === "NO_STONE" && (hasAd || hasKl)) return false;
         return true;
       });
 
@@ -353,17 +378,93 @@ export default function KarigarProfilePage() {
         })
         .join("");
 
-      const karatRowsHtml = profile.karatWiseLoss
+      // Build Karat-Wise Summary dynamically from filteredOrders so printed Karat-Wise table
+      // matches the selected Karat / Stone / Scope filters 100% (including AD & KL weights + pieces!)
+      const touchByPurity = new Map<string, string>();
+      for (const k of profile.karatWiseLoss) {
+        touchByPurity.set(k.purityId, k.touchPercent);
+        touchByPurity.set(k.displayLabel, k.touchPercent);
+      }
+      const printKaratMap = new Map<
+        string,
+        {
+          label: string;
+          touch: string;
+          orderIds: Set<string>;
+          adPcs: number;
+          adWt: number;
+          klPcs: number;
+          klWt: number;
+          rawLoss: number;
+          fineLoss: number;
+        }
+      >();
+      for (const o of sortedOrders) {
+        const key = o.purityId || o.purityLabel;
+        if (!printKaratMap.has(key)) {
+          printKaratMap.set(key, {
+            label: o.purityLabel,
+            touch: touchByPurity.get(key) || touchByPurity.get(o.purityLabel) || "—",
+            orderIds: new Set<string>(),
+            adPcs: 0,
+            adWt: 0,
+            klPcs: 0,
+            klWt: 0,
+            rawLoss: 0,
+            fineLoss: 0,
+          });
+        }
+        const entry = printKaratMap.get(key)!;
+        entry.orderIds.add(o.orderId);
+        entry.adPcs += o.adPieces || 0;
+        entry.adWt += Number(o.adWeightGrams || 0);
+        entry.klPcs += o.klPieces || 0;
+        entry.klWt += Number(o.klWeightGrams || 0);
+        entry.rawLoss += Number(o.rawLossWeight || 0);
+        entry.fineLoss += Number(o.fineLossWeight || 0);
+      }
+      const printKaratRows = Array.from(printKaratMap.values());
+      const karatRowsHtml = printKaratRows
         .map(
           (k) => `<tr>
-            <td style="font-weight:600;">${esc(k.displayLabel)}</td>
-            <td style="text-align:right;font-family:monospace;">${esc(k.touchPercent)}%</td>
-            <td style="text-align:right;font-family:monospace;">${k.orderCount}</td>
-            <td style="text-align:right;font-family:monospace;color:#be123c;font-weight:600;">${k.rawLossWeight} g</td>
-            <td style="text-align:right;font-family:monospace;color:#92400e;font-weight:700;">${k.fineLossWeight} g</td>
+            <td style="font-weight:600;">${esc(k.label)}</td>
+            <td style="text-align:right;font-family:monospace;">${esc(k.touch)}${k.touch !== "—" ? "%" : ""}</td>
+            <td style="text-align:right;font-family:monospace;">${k.orderIds.size}</td>
+            ${
+              hasStones
+                ? `<td style="text-align:right;font-family:monospace;color:#1e40af;">${
+                    k.adPcs > 0 || k.adWt > 0
+                      ? `${k.adWt.toFixed(3)}g <span style="font-size:9px;">(${k.adPcs} pcs)</span>`
+                      : "—"
+                  }</td>
+                  <td style="text-align:right;font-family:monospace;color:#6b21a8;">${
+                    k.klPcs > 0 || k.klWt > 0
+                      ? `${k.klWt.toFixed(3)}g <span style="font-size:9px;">(${k.klPcs} pcs)</span>`
+                      : "—"
+                  }</td>`
+                : ""
+            }
+            <td style="text-align:right;font-family:monospace;color:#be123c;font-weight:600;">${k.rawLoss.toFixed(3)} g</td>
+            <td style="text-align:right;font-family:monospace;color:#92400e;font-weight:700;">${k.fineLoss.toFixed(3)} g</td>
           </tr>`
         )
         .join("");
+
+      const printKaratLabel =
+        printKaratFilter === "ALL"
+          ? "All Karats"
+          : profile.karatWiseLoss.find((k) => k.purityId === printKaratFilter)
+              ?.displayLabel || printKaratFilter;
+      const printStoneLabel =
+        printStoneFilter === "HAS_AD"
+          ? "AD Stones Only"
+          : printStoneFilter === "HAS_KL"
+          ? "KL Stones Only"
+          : printStoneFilter === "HAS_ANY_STONE"
+          ? "AD or KL Stones"
+          : printStoneFilter === "NO_STONE"
+          ? "No Stones"
+          : "All";
 
       const totalSettledFine = (
         Number(profile.summary.recoveredFineWeight || 0) +
@@ -424,7 +525,7 @@ export default function KarigarProfilePage() {
       </div>
     </div>
     <div style="text-align:right;font-size:9.5px;color:#475569;">
-      <div><strong>Filter:</strong> ${esc(scopeLabel)} (${sortedOrders.length} rows)</div>
+      <div><strong>Filter:</strong> ${esc(scopeLabel)} • ${esc(printKaratLabel)}${hasStones && printStoneFilter !== "ALL" ? ` • ${esc(printStoneLabel)}` : ""} (${sortedOrders.length} rows)</div>
       <div><strong>Printed:</strong> ${esc(printedAtIst)}</div>
     </div>
   </div>
@@ -466,13 +567,18 @@ export default function KarigarProfilePage() {
     }
   </div>
 
-  <h3>Karat-Wise Order Loss Summary (${esc(sheetTitle)})</h3>
+  <h3>Karat-Wise Order Loss${hasStones ? " &amp; Setting Stones (AD / KL)" : ""} Summary (${esc(sheetTitle)}${printKaratFilter !== "ALL" ? ` • ${esc(printKaratLabel)}` : ""})</h3>
   <table>
     <thead>
       <tr>
         <th style="text-align:left;">Karat / Purity</th>
         <th style="text-align:right;">Touch %</th>
         <th style="text-align:right;">Total Orders</th>
+        ${
+          hasStones
+            ? `<th style="text-align:right;">AD (Wt / Pcs)</th><th style="text-align:right;">KL (Wt / Pcs)</th>`
+            : ""
+        }
         <th style="text-align:right;">Raw Metal Loss (g)</th>
         <th style="text-align:right;">Fine Equivalent Loss (g)</th>
       </tr>
@@ -480,14 +586,21 @@ export default function KarigarProfilePage() {
     <tbody>
       ${
         karatRowsHtml ||
-        `<tr><td colspan="5" style="text-align:center;color:#64748b;">No loss recorded in this folder.</td></tr>`
+        `<tr><td colspan="${hasStones ? 7 : 5}" style="text-align:center;color:#64748b;">No orders matching selected filters in this folder.</td></tr>`
       }
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="3" style="text-align:right;">TOTAL:</td>
-        <td style="text-align:right;font-family:monospace;color:#be123c;">${fmt3(profile.summary.totalRawLossWeight)} g</td>
-        <td style="text-align:right;font-family:monospace;color:#92400e;">${fmt3(profile.summary.totalFineLossWeight)} g</td>
+        <td colspan="2" style="text-align:right;">TOTAL:</td>
+        <td style="text-align:right;font-family:monospace;">${new Set(sortedOrders.map((o) => o.orderId)).size}</td>
+        ${
+          hasStones
+            ? `<td style="text-align:right;font-family:monospace;color:#1e40af;">${sumAdWt.toFixed(3)}g (${sumAdPcs} pcs)</td>
+               <td style="text-align:right;font-family:monospace;color:#6b21a8;">${sumKlWt.toFixed(3)}g (${sumKlPcs} pcs)</td>`
+            : ""
+        }
+        <td style="text-align:right;font-family:monospace;color:#be123c;">${sumRawLoss.toFixed(3)} g</td>
+        <td style="text-align:right;font-family:monospace;color:#92400e;">${sumFineLoss.toFixed(3)} g</td>
       </tr>
     </tfoot>
   </table>
@@ -703,7 +816,11 @@ export default function KarigarProfilePage() {
                 )}
               <button
                 type="button"
-                onClick={() => setPrintModalOpen(true)}
+                onClick={() => {
+                  setPrintKaratFilter(karatFilter);
+                  setPrintStoneFilter(stoneFilter);
+                  setPrintModalOpen(true);
+                }}
                 className="px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xs cursor-pointer"
               >
                 Print Verification Sheet
@@ -905,57 +1022,174 @@ export default function KarigarProfilePage() {
               );
             })()}
 
-            {/* Karat-Wise Order Loss Breakdown */}
-            <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2">
-                Karat-Wise Order Loss Breakdown
-              </h2>
-              <div className="overflow-x-auto border border-slate-200 rounded-xs">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                      <th className="p-2 text-left font-semibold">Karat / Purity</th>
-                      <th className="p-2 text-right font-semibold">Touch %</th>
-                      <th className="p-2 text-right font-semibold">Total Orders</th>
-                      <th className="p-2 text-right font-semibold">Raw Metal Loss (g)</th>
-                      <th className="p-2 text-right font-semibold">Fine Equivalent Loss (g)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {profile.karatWiseLoss.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="p-4 text-center text-slate-500">
-                          No orders or process loss recorded for this karigar yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      profile.karatWiseLoss.map((row) => (
-                        <tr
-                          key={row.purityId}
-                          className="border-b border-slate-100 hover:bg-slate-50"
+            {/* Karat-Wise Order Loss & Setting Stone Breakdown */}
+            {(() => {
+              const showKaratStones =
+                profile.karigar.capabilities.includes("SETTING") ||
+                profile.summary.totalAdPieces > 0 ||
+                profile.summary.totalKlPieces > 0 ||
+                Number(profile.summary.totalAdWeightGrams || 0) > 0 ||
+                Number(profile.summary.totalKlWeightGrams || 0) > 0;
+              const sumOrders = profile.karatWiseLoss.reduce((s, r) => s + r.orderCount, 0);
+              const sumAdPcs = profile.karatWiseLoss.reduce((s, r) => s + (r.adPieces || 0), 0);
+              const sumAdWt = profile.karatWiseLoss.reduce((s, r) => s + Number(r.adWeightGrams || 0), 0);
+              const sumKlPcs = profile.karatWiseLoss.reduce((s, r) => s + (r.klPieces || 0), 0);
+              const sumKlWt = profile.karatWiseLoss.reduce((s, r) => s + Number(r.klWeightGrams || 0), 0);
+              const sumRaw = profile.karatWiseLoss.reduce((s, r) => s + Number(r.rawLossWeight || 0), 0);
+              const sumFine = profile.karatWiseLoss.reduce((s, r) => s + Number(r.fineLossWeight || 0), 0);
+              return (
+                <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Karat-Wise Order Loss{showKaratStones ? " & Setting Stones (AD / KL)" : ""} Breakdown
+                    </h2>
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                      <span>Click any karat row to filter orders below</span>
+                      {karatFilter !== "ALL" && (
+                        <button
+                          type="button"
+                          onClick={() => setKaratFilter("ALL")}
+                          className="px-2 py-0.5 text-[11px] font-semibold bg-blue-50 text-blue-800 border border-blue-200 rounded-xs hover:bg-blue-100 cursor-pointer"
                         >
-                          <td className="p-2 font-semibold text-slate-900">
-                            {row.displayLabel}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-700">
-                            {row.touchPercent}%
-                          </td>
-                          <td className="p-2 text-right font-mono font-semibold text-slate-900">
-                            {row.orderCount}
-                          </td>
-                          <td className="p-2 text-right font-mono font-semibold text-rose-700">
-                            {row.rawLossWeight} g
-                          </td>
-                          <td className="p-2 text-right font-mono font-semibold text-amber-800">
-                            {row.fineLossWeight} g
-                          </td>
+                          Clear Karat Filter
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xs">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                          <th className="p-2 text-left font-semibold">Karat / Purity</th>
+                          <th className="p-2 text-right font-semibold">Touch %</th>
+                          <th className="p-2 text-right font-semibold">Total Orders</th>
+                          {showKaratStones && (
+                            <>
+                              <th className="p-2 text-right font-semibold text-blue-900">AD (Wt / Pcs)</th>
+                              <th className="p-2 text-right font-semibold text-purple-900">KL (Wt / Pcs)</th>
+                            </>
+                          )}
+                          <th className="p-2 text-right font-semibold">Raw Metal Loss (g)</th>
+                          <th className="p-2 text-right font-semibold">Fine Equivalent Loss (g)</th>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                      </thead>
+                      <tbody>
+                        {profile.karatWiseLoss.length === 0 ? (
+                          <tr>
+                            <td colSpan={showKaratStones ? 7 : 5} className="p-4 text-center text-slate-500">
+                              No orders or process loss recorded for this karigar yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          profile.karatWiseLoss.map((row) => {
+                            const isSelected = karatFilter === row.purityId;
+                            const rowAdPcs = row.adPieces || 0;
+                            const rowAdWt = Number(row.adWeightGrams || 0);
+                            const rowKlPcs = row.klPieces || 0;
+                            const rowKlWt = Number(row.klWeightGrams || 0);
+                            return (
+                              <tr
+                                key={row.purityId}
+                                onClick={() =>
+                                  setKaratFilter((prev) =>
+                                    prev === row.purityId ? "ALL" : row.purityId
+                                  )
+                                }
+                                className={`border-b border-slate-100 cursor-pointer transition-colors ${
+                                  isSelected
+                                    ? "bg-blue-50 hover:bg-blue-100/70"
+                                    : "hover:bg-slate-50"
+                                }`}
+                                title="Click to filter Karigar Work & Orders table to this karat"
+                              >
+                                <td className="p-2 font-semibold text-slate-900">
+                                  {row.displayLabel}
+                                  {isSelected && (
+                                    <span className="ml-2 px-1.5 py-0.5 text-[10px] font-semibold bg-blue-700 text-white rounded-xs">
+                                      Filtered
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-2 text-right font-mono text-slate-700">
+                                  {row.touchPercent}%
+                                </td>
+                                <td className="p-2 text-right font-mono font-semibold text-slate-900">
+                                  {row.orderCount}
+                                </td>
+                                {showKaratStones && (
+                                  <>
+                                    <td className="p-2 text-right font-mono text-blue-800">
+                                      {rowAdPcs > 0 || rowAdWt > 0 ? (
+                                        <span>
+                                          <strong>{rowAdWt.toFixed(3)} g</strong>{" "}
+                                          <span className="text-[10px] text-slate-600">
+                                            ({rowAdPcs} pcs)
+                                          </span>
+                                        </span>
+                                      ) : (
+                                        "—"
+                                      )}
+                                    </td>
+                                    <td className="p-2 text-right font-mono text-purple-800">
+                                      {rowKlPcs > 0 || rowKlWt > 0 ? (
+                                        <span>
+                                          <strong>{rowKlWt.toFixed(3)} g</strong>{" "}
+                                          <span className="text-[10px] text-slate-600">
+                                            ({rowKlPcs} pcs)
+                                          </span>
+                                        </span>
+                                      ) : (
+                                        "—"
+                                      )}
+                                    </td>
+                                  </>
+                                )}
+                                <td className="p-2 text-right font-mono font-semibold text-rose-700">
+                                  {row.rawLossWeight} g
+                                </td>
+                                <td className="p-2 text-right font-mono font-semibold text-amber-800">
+                                  {row.fineLossWeight} g
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                      {profile.karatWiseLoss.length > 0 && (
+                        <tfoot>
+                          <tr className="bg-slate-100 border-t border-slate-300 font-bold text-xs">
+                            <td colSpan={2} className="p-2 text-right text-slate-700">
+                              TOTAL:
+                            </td>
+                            <td className="p-2 text-right font-mono text-slate-900">
+                              {sumOrders}
+                            </td>
+                            {showKaratStones && (
+                              <>
+                                <td className="p-2 text-right font-mono text-blue-800">
+                                  {sumAdWt.toFixed(3)} g{" "}
+                                  <span className="text-[10px] font-semibold">({sumAdPcs} pcs)</span>
+                                </td>
+                                <td className="p-2 text-right font-mono text-purple-800">
+                                  {sumKlWt.toFixed(3)} g{" "}
+                                  <span className="text-[10px] font-semibold">({sumKlPcs} pcs)</span>
+                                </td>
+                              </>
+                            )}
+                            <td className="p-2 text-right font-mono text-rose-700">
+                              {sumRaw.toFixed(3)} g
+                            </td>
+                            <td className="p-2 text-right font-mono text-amber-800">
+                              {sumFine.toFixed(3)} g
+                            </td>
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Orders & Process Work History — Defaults to Active / Going On Only */}
             {(() => {
@@ -966,13 +1200,40 @@ export default function KarigarProfilePage() {
                   ? "Active Sheet"
                   : profile.sheets?.find((s) => s.id === sheetFilter)?.title ||
                     "Selected Folder";
-              const activeList = profile.orders.filter(
+              const showStoneFilter =
+                profile.karigar.capabilities.includes("SETTING") ||
+                profile.summary.totalAdPieces > 0 ||
+                profile.summary.totalKlPieces > 0 ||
+                Number(profile.summary.totalAdWeightGrams || 0) > 0 ||
+                Number(profile.summary.totalKlWeightGrams || 0) > 0;
+              const distinctProcesses = Array.from(
+                new Set(profile.orders.map((o) => o.processType))
+              );
+              const matchesExtraFilters = (o: KarigarProfileResponse["orders"][number]) => {
+                if (karatFilter !== "ALL") {
+                  const matchesId = o.purityId ? o.purityId === karatFilter : false;
+                  const matchesLabel = o.purityLabel === karatFilter;
+                  if (!matchesId && !matchesLabel) return false;
+                }
+                if (processFilter !== "ALL" && o.processType !== processFilter) {
+                  return false;
+                }
+                const hasAd = (o.adPieces || 0) > 0 || Number(o.adWeightGrams || 0) > 0;
+                const hasKl = (o.klPieces || 0) > 0 || Number(o.klWeightGrams || 0) > 0;
+                if (stoneFilter === "HAS_AD" && !hasAd) return false;
+                if (stoneFilter === "HAS_KL" && !hasKl) return false;
+                if (stoneFilter === "HAS_ANY_STONE" && !hasAd && !hasKl) return false;
+                if (stoneFilter === "NO_STONE" && (hasAd || hasKl)) return false;
+                return true;
+              };
+              const preFiltered = profile.orders.filter(matchesExtraFilters);
+              const activeList = preFiltered.filter(
                 (o) => o.processStatus === "IN_PROGRESS"
               );
-              const pendingList = profile.orders.filter(
+              const pendingList = preFiltered.filter(
                 (o) => o.processStatus === "PENDING"
               );
-              const closedList = profile.orders.filter(
+              const closedList = preFiltered.filter(
                 (o) => o.processStatus === "CLOSED"
               );
               const baseList =
@@ -982,7 +1243,7 @@ export default function KarigarProfilePage() {
                   ? pendingList
                   : closedList;
               const q = orderSearch.trim().replace(/^#/, "").toLowerCase();
-              const searchPool = q ? profile.orders : baseList;
+              const searchPool = q ? preFiltered : baseList;
               const visibleOrders = q
                 ? searchPool.filter(
                     (o) =>
@@ -993,8 +1254,33 @@ export default function KarigarProfilePage() {
                       PROCESS_DISPLAY_LABELS[o.processType].toLowerCase().includes(q)
                   )
                 : baseList;
+              const tabCustodyTotal = visibleOrders.reduce(
+                (s, o) => s + Number(o.custodyWeight || 0),
+                0
+              );
               const tabAdTotal = visibleOrders.reduce((s, o) => s + o.adPieces, 0);
+              const tabAdWtTotal = visibleOrders.reduce(
+                (s, o) => s + Number(o.adWeightGrams || 0),
+                0
+              );
               const tabKlTotal = visibleOrders.reduce((s, o) => s + o.klPieces, 0);
+              const tabKlWtTotal = visibleOrders.reduce(
+                (s, o) => s + Number(o.klWeightGrams || 0),
+                0
+              );
+              const tabRawLossTotal = visibleOrders.reduce(
+                (s, o) => s + Number(o.rawLossWeight || 0),
+                0
+              );
+              const tabFineLossTotal = visibleOrders.reduce(
+                (s, o) => s + Number(o.fineLossWeight || 0),
+                0
+              );
+              const hasActiveFilters =
+                karatFilter !== "ALL" ||
+                stoneFilter !== "ALL" ||
+                processFilter !== "ALL" ||
+                orderSearch.trim() !== "";
 
               return (
                 <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
@@ -1042,6 +1328,59 @@ export default function KarigarProfilePage() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {profile.karatWiseLoss.length > 0 && (
+                        <select
+                          value={karatFilter}
+                          onChange={(e) => setKaratFilter(e.target.value)}
+                          className="px-2 py-1 text-xs border border-slate-300 rounded-xs bg-white font-medium"
+                          title="Filter orders by Karat / Purity"
+                        >
+                          <option value="ALL">All Karats</option>
+                          {profile.karatWiseLoss.map((k) => (
+                            <option key={k.purityId} value={k.purityId}>
+                              {k.displayLabel} ({k.orderCount})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {showStoneFilter && (
+                        <select
+                          value={stoneFilter}
+                          onChange={(e) =>
+                            setStoneFilter(
+                              e.target.value as
+                                | "ALL"
+                                | "HAS_AD"
+                                | "HAS_KL"
+                                | "HAS_ANY_STONE"
+                                | "NO_STONE"
+                            )
+                          }
+                          className="px-2 py-1 text-xs border border-slate-300 rounded-xs bg-white font-medium"
+                          title="Filter orders by AD / KL Setting Stones"
+                        >
+                          <option value="ALL">All Stones</option>
+                          <option value="HAS_AD">Has AD Only</option>
+                          <option value="HAS_KL">Has KL Only</option>
+                          <option value="HAS_ANY_STONE">Has AD or KL</option>
+                          <option value="NO_STONE">No Stones</option>
+                        </select>
+                      )}
+                      {distinctProcesses.length > 1 && (
+                        <select
+                          value={processFilter}
+                          onChange={(e) => setProcessFilter(e.target.value)}
+                          className="px-2 py-1 text-xs border border-slate-300 rounded-xs bg-white font-medium"
+                          title="Filter by Process"
+                        >
+                          <option value="ALL">All Processes</option>
+                          {distinctProcesses.map((pt) => (
+                            <option key={pt} value={pt}>
+                              {PROCESS_DISPLAY_LABELS[pt] || pt}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       {q && (
                         <span className="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-800 border border-blue-200 rounded-xs">
                           Searching all tabs ({visibleOrders.length} match
@@ -1054,8 +1393,22 @@ export default function KarigarProfilePage() {
                         value={orderSearch}
                         onChange={(e) => setOrderSearch(e.target.value)}
                         placeholder="Search Bag #, order, customer..."
-                        className="px-2.5 py-1 text-xs border border-slate-300 rounded-xs bg-white min-w-[210px]"
+                        className="px-2.5 py-1 text-xs border border-slate-300 rounded-xs bg-white min-w-[190px]"
                       />
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKaratFilter("ALL");
+                            setStoneFilter("ALL");
+                            setProcessFilter("ALL");
+                            setOrderSearch("");
+                          }}
+                          className="px-2 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xs cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="overflow-x-auto border border-slate-200 rounded-xs">
@@ -1198,16 +1551,34 @@ export default function KarigarProfilePage() {
                       {visibleOrders.length > 0 && (
                         <tfoot>
                           <tr className="bg-slate-100 border-t border-slate-300 font-bold text-xs">
-                            <td colSpan={7} className="p-2 text-right text-slate-700">
-                              Shown Setting Pieces:
+                            <td colSpan={6} className="p-2 text-right text-slate-700">
+                              Shown Totals ({visibleOrders.length} rows):
+                            </td>
+                            <td className="p-2 text-right font-mono text-slate-800">
+                              {tabCustodyTotal.toFixed(3)} g
                             </td>
                             <td className="p-2 text-right font-mono text-blue-800">
-                              {tabAdTotal}
+                              <div>{tabAdTotal} pcs</div>
+                              {tabAdWtTotal > 0 && (
+                                <div className="text-[10px] font-normal text-slate-600">
+                                  {tabAdWtTotal.toFixed(3)} g
+                                </div>
+                              )}
                             </td>
                             <td className="p-2 text-right font-mono text-purple-800">
-                              {tabKlTotal}
+                              <div>{tabKlTotal} pcs</div>
+                              {tabKlWtTotal > 0 && (
+                                <div className="text-[10px] font-normal text-slate-600">
+                                  {tabKlWtTotal.toFixed(3)} g
+                                </div>
+                              )}
                             </td>
-                            <td colSpan={2} />
+                            <td className="p-2 text-right font-mono text-rose-700">
+                              {tabRawLossTotal.toFixed(3)} g
+                            </td>
+                            <td className="p-2 text-right font-mono text-amber-800">
+                              {tabFineLossTotal.toFixed(3)} g
+                            </td>
                           </tr>
                         </tfoot>
                       )}
@@ -1449,6 +1820,60 @@ export default function KarigarProfilePage() {
                   </option>
                 </select>
               </div>
+
+              {profile.karatWiseLoss.length > 0 && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Filter by Karat / Purity
+                  </label>
+                  <select
+                    value={printKaratFilter}
+                    onChange={(e) => setPrintKaratFilter(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-xs bg-white"
+                  >
+                    <option value="ALL">All Karats ({profile.karatWiseLoss.length})</option>
+                    {profile.karatWiseLoss.map((k) => (
+                      <option key={k.purityId} value={k.purityId}>
+                        {k.displayLabel} ({k.orderCount} orders
+                        {(k.adPieces || 0) > 0 || (k.klPieces || 0) > 0
+                          ? ` • AD ${Number(k.adWeightGrams || 0).toFixed(3)}g/${k.adPieces || 0}p, KL ${Number(k.klWeightGrams || 0).toFixed(3)}g/${k.klPieces || 0}p`
+                          : ""}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {(profile.karigar.capabilities.includes("SETTING") ||
+                profile.summary.totalAdPieces > 0 ||
+                profile.summary.totalKlPieces > 0) && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Filter by Setting Stones (AD / KL)
+                  </label>
+                  <select
+                    value={printStoneFilter}
+                    onChange={(e) =>
+                      setPrintStoneFilter(
+                        e.target.value as
+                          | "ALL"
+                          | "HAS_AD"
+                          | "HAS_KL"
+                          | "HAS_ANY_STONE"
+                          | "NO_STONE"
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-xs bg-white"
+                  >
+                    <option value="ALL">All Orders</option>
+                    <option value="HAS_AD">Orders with AD Stones Only</option>
+                    <option value="HAS_KL">Orders with KL Stones Only</option>
+                    <option value="HAS_ANY_STONE">Orders with AD or KL Stones</option>
+                    <option value="NO_STONE">Orders with No Stones</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">

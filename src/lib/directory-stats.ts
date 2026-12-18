@@ -590,6 +590,10 @@ export async function getKarigarProfileWorkspace(
       orderIds: Set<string>;
       rawLoss: number;
       fineLoss: number;
+      adPieces: number;
+      adWeightGrams: number;
+      klPieces: number;
+      klWeightGrams: number;
     }
   >();
 
@@ -618,6 +622,10 @@ export async function getKarigarProfileWorkspace(
         orderIds: new Set<string>(),
         rawLoss: 0,
         fineLoss: 0,
+        adPieces: 0,
+        adWeightGrams: 0,
+        klPieces: 0,
+        klWeightGrams: 0,
       });
     }
     const kEntry = karatMap.get(p.id)!;
@@ -684,6 +692,10 @@ export async function getKarigarProfileWorkspace(
         orderIds: new Set<string>(),
         rawLoss: 0,
         fineLoss: 0,
+        adPieces: 0,
+        adWeightGrams: 0,
+        klPieces: 0,
+        klWeightGrams: 0,
       });
     }
     karatMap.get(p.id)!.orderIds.add(proc.orderId);
@@ -746,6 +758,12 @@ export async function getKarigarProfileWorkspace(
     totalAdWeightGrams += adWeightGrams;
     totalKlWeightGrams += klWeightGrams;
 
+    const karatRow = karatMap.get(p.id)!;
+    karatRow.adPieces += adPieces;
+    karatRow.adWeightGrams += adWeightGrams;
+    karatRow.klPieces += klPieces;
+    karatRow.klWeightGrams += klWeightGrams;
+
     return {
       orderProcessId: proc.id,
       orderId: proc.order.id,
@@ -754,6 +772,7 @@ export async function getKarigarProfileWorkspace(
       photoUrl: proc.order.photoUrl ?? null,
       customerId: proc.order.customer.id,
       customerName: proc.order.customer.name,
+      purityId: p.id,
       purityLabel: p.displayLabel,
       karatLabel: p.karatLabel,
       orderStatus: proc.order.status,
@@ -785,6 +804,10 @@ export async function getKarigarProfileWorkspace(
     orderCount: k.orderIds.size,
     rawLossWeight: k.rawLoss.toFixed(3),
     fineLossWeight: k.fineLoss.toFixed(3),
+    adPieces: k.adPieces,
+    adWeightGrams: k.adWeightGrams.toFixed(3),
+    klPieces: k.klPieces,
+    klWeightGrams: k.klWeightGrams.toFixed(3),
   }));
 
   const karigarSummaryFromRecovery = recoveryWorkspace.karigarSummaries?.find(
