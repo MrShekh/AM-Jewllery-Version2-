@@ -19,6 +19,8 @@ interface AiAssistantData {
     testCustomerPhone: string;
     ownerLanguage: AiLanguageCode;
     defaultCustomerLanguage: AiLanguageCode;
+    bolnaConfigured?: boolean;
+    bolnaAgentId?: string;
   };
   nightlyBriefing: {
     dateLabelIst: string;
@@ -208,7 +210,7 @@ export default function AiAssistantStagingPage() {
   };
 
   const runSimulatedCall = async (payload: {
-    action?: "SIMULATE_CALL" | "SEND_TEST_NIGHTLY_BRIEFING";
+    action?: "SIMULATE_CALL" | "SEND_TEST_NIGHTLY_BRIEFING" | "CALL_LIVE_BOLNA";
     purpose: AiCallPurpose;
     language: AiLanguageCode;
     targetPhone: string;
@@ -235,6 +237,10 @@ export default function AiAssistantStagingPage() {
       setLastSimResult(json);
       if (!res.ok || !json.ok) {
         setError(json.error || "Blocked by Staging Sandbox Guard");
+      } else if (payload.action === "CALL_LIVE_BOLNA") {
+        setFeedback(
+          `📞 Live Bolna AI call ringing ${json.decision?.resolvedPhone}! Pick up your phone to talk to the AM Jewellery Assistant.`
+        );
       } else {
         setFeedback(
           `Simulated ${payload.purpose} in ${payload.language} -> ${json.decision?.resolvedPhone} (Logged in Call Audit)`
@@ -242,7 +248,7 @@ export default function AiAssistantStagingPage() {
       }
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Simulation failed");
+      setError(err instanceof Error ? err.message : "Call failed");
     } finally {
       setSaving(false);
     }
@@ -546,6 +552,29 @@ export default function AiAssistantStagingPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {data.config.bolnaConfigured && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() =>
+                          void runSimulatedCall({
+                            action: "CALL_LIVE_BOLNA",
+                            purpose: simPurpose,
+                            language: simLanguage,
+                            targetPhone: simPhone,
+                            customerName: simCustomerName,
+                            orderName: simOrderName,
+                            bagNumber: simBagNumber,
+                            karatLabel: simKarat,
+                            targetWeight: simWeight,
+                            pendingFineGrams: simFineDue,
+                          })
+                        }
+                        className="px-4 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-semibold rounded-xs cursor-pointer disabled:opacity-60"
+                      >
+                        📞 Place Live Phone Call (Bolna AI)
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={saving}
@@ -564,7 +593,7 @@ export default function AiAssistantStagingPage() {
                       }
                       className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xs cursor-pointer disabled:opacity-60"
                     >
-                      Run Safe Test Call
+                      Run Browser Simulation
                     </button>
                     {lastSimResult?.plan && (
                       <button

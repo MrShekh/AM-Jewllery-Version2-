@@ -283,6 +283,10 @@ export async function GET() {
         testCustomerPhone: guardConfig.testCustomerPhone || "",
         ownerLanguage: stored.ownerLanguage || "BENGALI",
         defaultCustomerLanguage: stored.defaultCustomerLanguage || "AUTO",
+        bolnaConfigured: Boolean(
+          process.env.BOLNA_API_KEY && process.env.BOLNA_AGENT_ID
+        ),
+        bolnaAgentId: process.env.BOLNA_AGENT_ID || "",
       },
       nightlyBriefing,
       queues: {
@@ -387,12 +391,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, config: nextSettings });
     }
 
-    if (action === "SIMULATE_CALL" || action === "SEND_TEST_NIGHTLY_BRIEFING") {
+    if (
+      action === "SIMULATE_CALL" ||
+      action === "SEND_TEST_NIGHTLY_BRIEFING" ||
+      action === "CALL_LIVE_BOLNA"
+    ) {
       const stored = await getStoredAiSettings(orgId);
       const guardConfig = buildEffectiveGuardConfig(stored);
 
       const recipientRole: AiRecipientRole =
-        action === "SEND_TEST_NIGHTLY_BRIEFING" ? "ADMIN" : "CUSTOMER";
+        action === "SEND_TEST_NIGHTLY_BRIEFING" || body.recipientRole === "ADMIN"
+          ? "ADMIN"
+          : "CUSTOMER";
       const targetPhone = String(
         body.targetPhone ||
           (recipientRole === "ADMIN"
@@ -430,13 +440,143 @@ export async function POST(req: NextRequest) {
           : undefined,
       });
 
+      if (!decision.allowed) {
+        const blockedPayload = {
+          purpose,
+          recipientRole,
+          targetPhone: decision.resolvedPhone || targetPhone || "N/A",
+          customerName: String(body.customerName || "Unknown"),
+          language: plan.language,
+          status: "BLOCKED_BY_SANDBOX",
+          reason: decision.reason,
+          openingLine: plan.openingLine,
+          ownerAlertBengali: plan.ownerAlertBengali,
+          bagNumber: body.bagNumber ? String(body.bagNumber) : null,
+          orderName: body.orderName ? String(body.orderName) : null,
+        };
+        await prisma.auditEvent.create({
+          data: {
+            organizationId: orgId,
+            actorId: actor.userId,
+            entityType: "AiAssistant",
+            entityId: String(body.orderId || body.requestId || orgId),
+            action: "AI_CALL_LOG",
+            summary: `BLOCKED_BY_SANDBOX: ${purpose} -> ${blockedPayload.targetPhone}`,
+            metadataJson: JSON.stringify(blockedPayload),
+          },
+        });
+        return NextResponse.json(
+          { ok: false, blocked: true, error: decision.reason, plan },
+          { status: 403 }
+        );
+      }
+
+      if (action === "CALL_LIVE_BOLNA") {
+        const bolnaKey = process.env.BOLNA_API_KEY;
+        const bolnaAgentId = process.env.BOLNA_AGENT_ID;
+        const bolnaFromPhone = process.env.BOLNA_FROM_PHONE;
+        if (!bolnaKey || !bolnaAgentId) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error:
+                "BOLNA_API_KEY or BOLNA_AGENT_ID is not configured in Vercel Preview environment variables.",
+            },
+            { status: 400 }
+          );
+        }
+
+        const bolnaBody: Record<string, unknown> = {
+          agent_id: bolnaAgentId,
+          recipient_phone_number: decision.resolvedPhone,
+          user_data: {
+            opening_line: plan.openingLine,
+            language: plan.language,
+            purpose,
+            customer_name: String(body.customerName || "Test Customer"),
+            bag_number: String(body.bagNumber || "TEST-01"),
+            order_name: String(body.orderName || "Jewellery Order"),
+            karat_label: String(body.karatLabel || "22K"),
+            target_weight: String(body.targetWeight || ""),
+            pending_fine: String(body.pendingFineGrams || ""),
+          },
+        };
+        if (bolnaFromPhone) {
+          bolnaBody.from_phone_number = bolnaFromPhone;
+        }
+
+        const bolnaRes = await fetch("https://api.bolna.ai/call", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${bolnaKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(bolnaBody),
+        });
+        const bolnaJson = (await bolnaRes.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+
+        const liveLog = {
+          purpose,
+          recipientRole,
+          targetPhone: decision.resolvedPhone || targetPhone,
+          customerName: String(body.customerName || "Test Customer"),
+          language: plan.language,
+          status: bolnaRes.ok ? "BOLNA_LIVE_TRIGGERED" : "BOLNA_CALL_FAILED",
+          reason: bolnaRes.ok
+            ? `Bolna execution: ${String(bolnaJson.execution_id || bolnaJson.message || "queued")}`
+            : `Bolna error (${bolnaRes.status}): ${String(bolnaJson.message || bolnaJson.error || JSON.stringify(bolnaJson))}`,
+          openingLine: plan.openingLine,
+          ownerAlertBengali: plan.ownerAlertBengali,
+          bagNumber: body.bagNumber ? String(body.bagNumber) : null,
+          orderName: body.orderName ? String(body.orderName) : null,
+        };
+
+        await prisma.auditEvent.create({
+          data: {
+            organizationId: orgId,
+            actorId: actor.userId,
+            entityType: "AiAssistant",
+            entityId: String(bolnaJson.execution_id || orgId),
+            action: "AI_CALL_LOG",
+            summary: `${liveLog.status}: ${purpose} (${plan.language}) -> ${liveLog.targetPhone}`,
+            metadataJson: JSON.stringify(liveLog),
+          },
+        });
+
+        if (!bolnaRes.ok) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: liveLog.reason,
+              bolnaResponse: bolnaJson,
+              plan,
+            },
+            { status: 502 }
+          );
+        }
+
+        return NextResponse.json({
+          ok: true,
+          live: true,
+          decision,
+          bolnaResponse: bolnaJson,
+          plan,
+        });
+      }
+
       const logPayload = {
         purpose,
         recipientRole,
         targetPhone: decision.resolvedPhone || targetPhone || "N/A",
-        customerName: String(body.customerName || (recipientRole === "ADMIN" ? "Owner (Test Admin)" : "Test Customer")),
+        customerName: String(
+          body.customerName ||
+            (recipientRole === "ADMIN" ? "Owner (Test Admin)" : "Test Customer")
+        ),
         language: plan.language,
-        status: decision.allowed ? "SIMULATED_SENT" : "BLOCKED_BY_SANDBOX",
+        status: "SIMULATED_SENT",
         reason: decision.reason,
         openingLine: plan.openingLine,
         ownerAlertBengali: plan.ownerAlertBengali,
@@ -455,18 +595,6 @@ export async function POST(req: NextRequest) {
           metadataJson: JSON.stringify(logPayload),
         },
       });
-
-      if (!decision.allowed) {
-        return NextResponse.json(
-          {
-            ok: false,
-            blocked: true,
-            error: decision.reason,
-            plan,
-          },
-          { status: 403 }
-        );
-      }
 
       return NextResponse.json({
         ok: true,
