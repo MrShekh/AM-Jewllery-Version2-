@@ -78,12 +78,35 @@ interface AiAssistantData {
     targetPhone: string;
     customerName: string;
     language: AiLanguageCode;
-    status: "SIMULATED_SENT" | "BLOCKED_BY_SANDBOX";
+    status: string;
     reason: string;
     openingLine: string;
     ownerAlertBengali: string;
     bagNumber?: string | null;
     orderName?: string | null;
+  }>;
+  bolnaExecutions?: Array<{
+    executionId: string;
+    status: string;
+    createdAt: string;
+    durationSec: number;
+    toNumber: string;
+    transcript: string;
+    summary: string | null;
+    extractedData: Record<string, unknown> | null;
+    recordingUrl: string | null;
+  }>;
+  purities?: Array<{
+    id: string;
+    displayLabel: string;
+    karatLabel: string;
+    touchPercent: number;
+  }>;
+  customers?: Array<{
+    id: string;
+    name: string;
+    customerCode: string;
+    phone: string | null;
   }>;
   error?: string;
 }
@@ -133,6 +156,15 @@ export default function AiAssistantStagingPage() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Draft Bag creation modal/inline state from a completed live Bolna call
+  const [draftForExecId, setDraftForExecId] = useState<string | null>(null);
+  const [draftBagNo, setDraftBagNo] = useState("AI-101");
+  const [draftCustomerId, setDraftCustomerId] = useState("");
+  const [draftPurityId, setDraftPurityId] = useState("");
+  const [draftOrderName, setDraftOrderName] = useState("Handmade Chain");
+  const [draftWeight, setDraftWeight] = useState("25.000");
+  const [draftNotes, setDraftNotes] = useState("");
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -254,6 +286,83 @@ export default function AiAssistantStagingPage() {
     }
   };
 
+  const openDraftBagForm = (
+    exec: NonNullable<AiAssistantData["bolnaExecutions"]>[number]
+  ) => {
+    const ext = exec.extractedData || {};
+    const combinedText = `${JSON.stringify(ext)} ${exec.transcript}`.toLowerCase();
+    // Auto-match requested karat (e.g., "75", "18k", "76", "92", "22k")
+    const puritiesList = data?.purities || [];
+    let matchedPurity = puritiesList[0]?.id || "";
+    const reqKaratStr = String(ext.requested_karat || "").toLowerCase();
+    const matchText = reqKaratStr || combinedText;
+    if (matchText.includes("76")) {
+      matchedPurity =
+        puritiesList.find((p) => p.touchPercent === 76)?.id || matchedPurity;
+    } else if (matchText.includes("75") || matchText.includes("18k") || matchText.includes("seventy five")) {
+      matchedPurity =
+        puritiesList.find(
+          (p) => p.touchPercent === 75 && p.displayLabel.toLowerCase().includes("18k")
+        )?.id ||
+        puritiesList.find((p) => p.touchPercent === 75)?.id ||
+        matchedPurity;
+    } else if (matchText.includes("92") || matchText.includes("22k")) {
+      matchedPurity =
+        puritiesList.find((p) => p.touchPercent === 92)?.id || matchedPurity;
+    }
+
+    setDraftForExecId(exec.executionId);
+    setDraftBagNo(`AI-${String(Math.floor(100 + Math.random() * 899))}`);
+    setDraftCustomerId(data?.customers?.[0]?.id || "");
+    setDraftPurityId(matchedPurity);
+    setDraftOrderName("AI Confirmed Order");
+    setDraftWeight(String(ext.requested_weight_grams || "25.000"));
+    setDraftNotes(
+      String(
+        ext.changes_requested ||
+          exec.summary ||
+          "Confirmed on live Bolna AI call"
+      )
+    );
+  };
+
+  const handleCreateDraftBag = async () => {
+    if (!draftForExecId) return;
+    setSaving(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/ai-assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CREATE_DRAFT_BAG_FROM_CALL",
+          executionId: draftForExecId,
+          bagNumber: draftBagNo,
+          customerId: draftCustomerId,
+          purityId: draftPurityId,
+          orderName: draftOrderName,
+          targetWeight: draftWeight,
+          notes: draftNotes,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setError(json.error || "Failed to create Draft Bag");
+      } else {
+        setFeedback(
+          `✅ Created Draft Bag #${json.bagNumber} in Staging ERP (0g gold deducted — ready in Orders)! Owner Alert: ${json.ownerAlertBengali}`
+        );
+        setDraftForExecId(null);
+        await loadData();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create bag");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const speakPreview = (text: string, bcp47: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
@@ -293,7 +402,7 @@ export default function AiAssistantStagingPage() {
                 ["SANDBOX", "1. 2-Number Sandbox & Voice Test"],
                 ["QUEUES", "2. Live Call Queues"],
                 ["NIGHTLY", "3. Nightly Owner Report (বাংলা)"],
-                ["LOGS", `4. Call Audit (${data?.callLogs.length ?? 0})`],
+                ["LOGS", `4. Live Calls & Create Bag (${(data?.bolnaExecutions?.length ?? 0) + (data?.callLogs.length ?? 0)})`],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -829,52 +938,249 @@ export default function AiAssistantStagingPage() {
               </div>
             )}
 
-            {/* TAB 4: CALL LOGS & AUDIT TRAIL */}
+            {/* TAB 4: LIVE BOLNA CALLS (TRANSCRIPTS + EXTRACTED CHANGES + 1-CLICK BAG) & AUDIT LOG */}
             {activeTab === "LOGS" && (
-              <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3 text-xs">
-                <h3 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2">
-                  AI Call &amp; Alert Audit Log ({data.callLogs.length})
-                </h3>
-                {data.callLogs.length === 0 ? (
-                  <p className="text-slate-500">
-                    No test calls logged yet. Run a simulated call in Tab 1.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {data.callLogs.map((log) => (
-                      <div
-                        key={log.id}
-                        className="p-2.5 border border-slate-200 rounded-xs bg-slate-50 space-y-1"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="font-bold text-slate-900">
-                            {log.purpose} • {log.customerName} ({log.targetPhone})
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200 rounded-xs">
-                              {log.language}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 text-[10px] font-semibold rounded-xs border ${
-                                log.status === "SIMULATED_SENT"
-                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                  : "bg-red-50 text-red-800 border-red-200"
-                              }`}
-                            >
-                              {log.status}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-[11px] text-slate-700">
-                          <strong>Script:</strong> {log.openingLine}
-                        </div>
-                        <div className="text-[11px] text-emerald-800">
-                          <strong>Owner Alert (বাংলা):</strong> {log.ownerAlertBengali}
-                        </div>
-                      </div>
-                    ))}
+              <div className="space-y-4 text-xs">
+                {/* Live Bolna Call Recordings & Transcripts */}
+                <div className="bg-white border border-blue-200 rounded-xs p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Live Bolna AI Calls — Transcripts, Extracted Changes &amp; 1-Click Bag Creation ({data.bolnaExecutions?.length ?? 0})
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Shows every real phone call with full transcript, requested changes (e.g. 22K → 18K 75%), audio recording, and 1-click Draft Bag creation in Staging ERP.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadData()}
+                      className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-semibold rounded-xs cursor-pointer"
+                    >
+                      🔄 Sync Live Calls
+                    </button>
                   </div>
-                )}
+
+                  {!data.bolnaExecutions || data.bolnaExecutions.length === 0 ? (
+                    <p className="text-slate-500">
+                      No live Bolna calls yet. Place a live call in Tab 1, then click Sync Live Calls.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {data.bolnaExecutions.map((exec) => (
+                        <div
+                          key={exec.executionId}
+                          className="p-3 border border-slate-200 rounded-xs bg-slate-50 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-bold text-slate-900">
+                              📞 {exec.toNumber || "Verified Phone"} • {exec.durationSec}s
+                              <span className="ml-2 text-[10px] font-mono text-slate-500">
+                                {exec.executionId.slice(0, 8)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xs uppercase">
+                                {exec.status}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openDraftBagForm(exec)}
+                                className="px-2.5 py-1 text-[11px] font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs cursor-pointer"
+                              >
+                                🛍️ Create Draft Bag from Call
+                              </button>
+                            </div>
+                          </div>
+
+                          {exec.recordingUrl && (
+                            <audio
+                              controls
+                              src={exec.recordingUrl}
+                              className="w-full h-8"
+                            />
+                          )}
+
+                          {exec.summary && (
+                            <div className="p-2 bg-blue-50 border border-blue-200 rounded-xs text-[11px] text-blue-950">
+                              <strong>AI Summary:</strong> {exec.summary}
+                            </div>
+                          )}
+
+                          {exec.extractedData && (
+                            <div className="p-2 bg-amber-50 border border-amber-200 rounded-xs text-[11px] text-amber-950 font-mono">
+                              <strong>Extracted Changes:</strong>{" "}
+                              {JSON.stringify(exec.extractedData)}
+                            </div>
+                          )}
+
+                          {exec.transcript && (
+                            <pre className="whitespace-pre-wrap font-sans bg-white border border-slate-200 p-2.5 rounded-xs text-[11px] leading-relaxed text-slate-800 max-h-48 overflow-y-auto">
+                              {exec.transcript}
+                            </pre>
+                          )}
+
+                          {draftForExecId === exec.executionId && (
+                            <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs space-y-2">
+                              <div className="font-bold text-emerald-950">
+                                Create Draft Bag in Staging ERP (0g Gold Deducted — Ready to Issue Gold in Orders)
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-0.5">
+                                    Bag Number
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={draftBagNo}
+                                    onChange={(e) => setDraftBagNo(e.target.value)}
+                                    className="w-full px-2 py-1 bg-white border border-slate-300 rounded-xs font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-0.5">
+                                    Customer
+                                  </label>
+                                  <select
+                                    value={draftCustomerId}
+                                    onChange={(e) => setDraftCustomerId(e.target.value)}
+                                    className="w-full px-2 py-1 bg-white border border-slate-300 rounded-xs"
+                                  >
+                                    {(data.customers || []).map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name} ({c.customerCode})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-0.5">
+                                    Updated Karat / Purity
+                                  </label>
+                                  <select
+                                    value={draftPurityId}
+                                    onChange={(e) => setDraftPurityId(e.target.value)}
+                                    className="w-full px-2 py-1 bg-white border border-slate-300 rounded-xs font-semibold"
+                                  >
+                                    {(data.purities || []).map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.displayLabel} ({p.touchPercent}%)
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-0.5">
+                                    Item Name
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={draftOrderName}
+                                    onChange={(e) => setDraftOrderName(e.target.value)}
+                                    className="w-full px-2 py-1 bg-white border border-slate-300 rounded-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-0.5">
+                                    Target Weight (g)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={draftWeight}
+                                    onChange={(e) => setDraftWeight(e.target.value)}
+                                    className="w-full px-2 py-1 bg-white border border-slate-300 rounded-xs font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-0.5">
+                                    Call Notes / Changes
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={draftNotes}
+                                    onChange={(e) => setDraftNotes(e.target.value)}
+                                    className="w-full px-2 py-1 bg-white border border-slate-300 rounded-xs"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => void handleCreateDraftBag()}
+                                  className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-xs cursor-pointer disabled:opacity-60"
+                                >
+                                  {saving ? "Creating Bag..." : "✅ Confirm & Create Bag in Staging"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftForExecId(null)}
+                                  className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 font-semibold rounded-xs cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* System Audit Log */}
+                <div className="bg-white border border-slate-200 rounded-xs p-4 space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2">
+                    System Call &amp; Alert Audit Log ({data.callLogs.length})
+                  </h3>
+                  {data.callLogs.length === 0 ? (
+                    <p className="text-slate-500">
+                      No test calls logged yet. Run a call in Tab 1.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {data.callLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-2.5 border border-slate-200 rounded-xs bg-slate-50 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-bold text-slate-900">
+                              {log.purpose} • {log.customerName} ({log.targetPhone})
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200 rounded-xs">
+                                {log.language}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-semibold rounded-xs border ${
+                                  log.status === "SIMULATED_SENT" ||
+                                  log.status === "BOLNA_LIVE_TRIGGERED" ||
+                                  log.status === "DRAFT_BAG_CREATED"
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : "bg-red-50 text-red-800 border-red-200"
+                                }`}
+                              >
+                                {log.status}
+                              </span>
+                            </div>
+                          </div>
+                          {log.reason && (
+                            <div className="text-[11px] text-slate-600">
+                              <strong>Status Detail:</strong> {log.reason}
+                            </div>
+                          )}
+                          <div className="text-[11px] text-slate-700">
+                            <strong>Script:</strong> {log.openingLine}
+                          </div>
+                          <div className="text-[11px] text-emerald-800">
+                            <strong>Owner Alert (বাংলা):</strong> {log.ownerAlertBengali}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </>

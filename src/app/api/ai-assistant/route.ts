@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
+import { erpService } from "@/lib/domain";
 import {
   AiGuardConfig,
   AiRecipientRole,
@@ -109,6 +110,8 @@ export async function GET() {
       todayBills,
       todayGoldReceipts,
       recentCallLogsRaw,
+      purities,
+      customers,
     ] = await Promise.all([
       prisma.customerOrderRequest.findMany({
         where: {
@@ -197,7 +200,81 @@ export async function GET() {
         orderBy: { createdAt: "desc" },
         take: 30,
       }),
+      prisma.purityDefinition.findMany({
+        where: { organizationId: orgId, isActive: true },
+        orderBy: { touchPercent: "desc" },
+        select: { id: true, displayLabel: true, karatLabel: true, touchPercent: true },
+      }),
+      prisma.customer.findMany({
+        where: { organizationId: orgId, isActive: true },
+        orderBy: { name: "asc" },
+        take: 150,
+        select: { id: true, name: true, customerCode: true, phone: true },
+      }),
     ]);
+
+    // Fetch live Bolna call executions directly so transcripts, extracted changes,
+    // and audio recordings show up even when Vercel Preview auth blocks webhooks.
+    let bolnaExecutions: Array<{
+      executionId: string;
+      status: string;
+      createdAt: string;
+      durationSec: number;
+      toNumber: string;
+      transcript: string;
+      summary: string | null;
+      extractedData: Record<string, unknown> | null;
+      recordingUrl: string | null;
+    }> = [];
+    const bolnaKey = process.env.BOLNA_API_KEY;
+    const bolnaAgentId = process.env.BOLNA_AGENT_ID;
+    if (bolnaKey && bolnaAgentId) {
+      try {
+        const execRes = await fetch(
+          `https://api.bolna.ai/v2/agent/${encodeURIComponent(bolnaAgentId)}/executions?page_size=15`,
+          {
+            headers: { Authorization: `Bearer ${bolnaKey}` },
+            cache: "no-store",
+          }
+        );
+        if (execRes.ok) {
+          const execJson = (await execRes.json()) as {
+            data?: Array<Record<string, unknown>>;
+          };
+          const rows = Array.isArray(execJson.data) ? execJson.data : [];
+          bolnaExecutions = rows.map((r) => {
+            const tel = (r.telephony_data || {}) as Record<string, unknown>;
+            const rawExt = r.extracted_data;
+            let extractedData: Record<string, unknown> | null = null;
+            if (rawExt && typeof rawExt === "object") {
+              extractedData = rawExt as Record<string, unknown>;
+            } else if (typeof rawExt === "string" && rawExt.trim()) {
+              try {
+                extractedData = JSON.parse(rawExt) as Record<string, unknown>;
+              } catch {
+                extractedData = { raw: rawExt };
+              }
+            }
+            return {
+              executionId: String(r.id || ""),
+              status: String(r.status || "unknown"),
+              createdAt: String(r.created_at || new Date().toISOString()),
+              durationSec: Math.round(
+                Number(r.conversation_duration || tel.duration || 0)
+              ),
+              toNumber: String(tel.to_number || r.user_number || ""),
+              transcript: typeof r.transcript === "string" ? r.transcript : "",
+              summary: typeof r.summary === "string" ? r.summary : null,
+              extractedData,
+              recordingUrl:
+                typeof tel.recording_url === "string" ? tel.recording_url : null,
+            };
+          });
+        }
+      } catch {
+        // Non-blocking: UI still loads cleanly if Bolna API is momentarily slow
+      }
+    }
 
     // Group unpaid bills by customer for polite payment follow-up queue
     const dueByCustomer = new Map<
@@ -341,6 +418,14 @@ export async function GET() {
         })),
       },
       callLogs,
+      bolnaExecutions,
+      purities: purities.map((p) => ({
+        id: p.id,
+        displayLabel: p.displayLabel,
+        karatLabel: p.karatLabel,
+        touchPercent: Number(p.touchPercent),
+      })),
+      customers,
     });
   } catch (err) {
     return handleApiError(err);
@@ -600,6 +685,79 @@ export async function POST(req: NextRequest) {
         ok: true,
         decision,
         plan,
+      });
+    }
+
+    if (action === "CREATE_DRAFT_BAG_FROM_CALL") {
+      const bagNumber = String(body.bagNumber || "").trim();
+      const customerId = String(body.customerId || "").trim();
+      const purityId = String(body.purityId || "").trim();
+      const orderName = String(body.orderName || "").trim() || "AI Confirmed Order";
+      const targetWeight = body.targetWeight ? String(body.targetWeight).trim() : null;
+      const executionId = String(body.executionId || Date.now());
+      const callNotes = String(body.notes || "").trim();
+
+      if (!bagNumber || !customerId || !purityId) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Bag Number, Customer, and Karat / Purity are required to create a Draft Bag.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const created = await erpService.createOrder(actor, {
+        bagNumber,
+        customerId,
+        orderName,
+        purityId,
+        targetWeight: targetWeight || undefined,
+        orderDate: new Date(),
+        notes: `[AI Confirmed Call ${executionId}] ${callNotes}`.trim(),
+        selectedProcesses: ["FILING", "FREE_POLISH", "SETTING", "FINAL_POLISH"],
+      });
+
+      const purity = await prisma.purityDefinition.findUnique({
+        where: { id: purityId },
+        select: { displayLabel: true },
+      });
+      const customer = await prisma.customer.findUnique({
+        where: { id: customerId },
+        select: { name: true },
+      });
+
+      const ownerAlertBengali = `নতুন ড্রাফ্ট ব্যাগ #${bagNumber} তৈরি হয়েছে — ${customer?.name || "Customer"}: ${purity?.displayLabel || ""} ${orderName}${targetWeight ? ` (${targetWeight}g)` : ""}। গোল্ড ইস্যু করার জন্য Production Register-এ প্রস্তুত।`;
+
+      await prisma.auditEvent.create({
+        data: {
+          organizationId: orgId,
+          actorId: actor.userId,
+          entityType: "AiAssistant",
+          entityId: created.order.id,
+          action: "AI_CALL_LOG",
+          summary: `DRAFT_BAG_CREATED: Bag #${bagNumber} (${purity?.displayLabel || ""}) from Call ${executionId}`,
+          metadataJson: JSON.stringify({
+            purpose: "ORDER_CONFIRMATION",
+            recipientRole: "ADMIN",
+            targetPhone: process.env.AI_TEST_ADMIN_PHONE || "Owner",
+            customerName: customer?.name || "Customer",
+            language: "BENGALI",
+            status: "DRAFT_BAG_CREATED",
+            reason: `Created unissued Bag #${bagNumber} in Staging ERP (0g gold deducted).`,
+            openingLine: callNotes || `Confirmed via Bolna Call ${executionId}`,
+            ownerAlertBengali,
+            bagNumber,
+            orderName,
+          }),
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        orderId: created.order.id,
+        bagNumber: created.order.bagNumber,
+        ownerAlertBengali,
       });
     }
 
