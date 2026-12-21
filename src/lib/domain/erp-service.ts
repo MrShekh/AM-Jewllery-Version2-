@@ -2770,7 +2770,14 @@ export class ErpDomainService {
       const nonGoldIn =
         input.nonGoldInWeight !== undefined
           ? roundInternal(input.nonGoldInWeight)
-          : roundInternal(currentProc.carriedStoneInWeight);
+          : currentProc.carriedStoneInWeight.gt(ZERO)
+          ? roundInternal(currentProc.carriedStoneInWeight)
+          : procIndex > 0 &&
+            currentProc.addedStoneWeight.eq(ZERO) &&
+            order.retainedStoneWeight.gt(ZERO) &&
+            grossIn.gt(order.retainedStoneWeight)
+          ? roundInternal(order.retainedStoneWeight)
+          : ZERO;
       const metalIn = roundInternal(grossIn.sub(nonGoldIn));
 
       if (metalIn.lte(ZERO)) {
