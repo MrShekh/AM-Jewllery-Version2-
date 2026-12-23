@@ -883,9 +883,30 @@ export class ErpDomainService {
 
     return this.repo.runInTransaction(async (tx) => {
       const existing = await tx.listCustomers(validActor.organizationId);
-      const code =
-        input.customerCode?.trim().toUpperCase() ||
-        `CUST-${String(existing.length + 1).padStart(3, "0")}`;
+      const existingCodes = new Set(
+        existing.map((c) => c.customerCode.trim().toUpperCase())
+      );
+      let code = input.customerCode?.trim().toUpperCase();
+      if (code) {
+        if (existingCodes.has(code)) {
+          throw new ConflictError(`Customer code "${code}" already exists`);
+        }
+      } else {
+        let maxNum = 0;
+        for (const c of existing) {
+          const m = /^CUST-(\d+)$/i.exec(c.customerCode.trim());
+          if (m) {
+            const n = Number.parseInt(m[1], 10);
+            if (Number.isFinite(n) && n > maxNum) maxNum = n;
+          }
+        }
+        let nextNum = Math.max(maxNum + 1, existing.length + 1);
+        code = `CUST-${String(nextNum).padStart(3, "0")}`;
+        while (existingCodes.has(code)) {
+          nextNum += 1;
+          code = `CUST-${String(nextNum).padStart(3, "0")}`;
+        }
+      }
       const now = new Date();
       return tx.createCustomer({
         id: newId("cust"),
