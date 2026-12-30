@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { put } from "@vercel/blob";
 import { requireServerActor } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 
@@ -107,6 +108,21 @@ export async function POST(req: NextRequest) {
       .randomBytes(6)
       .toString("hex")}${ext}`;
     const buffer = Buffer.from(await file.arrayBuffer());
+
+    const hasVercelBlob = Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+    if (hasVercelBlob) {
+      const blob = await put(`am-jewellers-v2/orders/${safeFileName}`, buffer, {
+        access: "public",
+        contentType: file.type,
+        addRandomSuffix: false,
+      });
+      return NextResponse.json({
+        ok: true,
+        storage: "vercel-blob",
+        fileName: safeFileName,
+        publicUrl: blob.url,
+      });
+    }
 
     const hasCloudinary =
       Boolean(process.env.CLOUDINARY_CLOUD_NAME?.trim()) &&

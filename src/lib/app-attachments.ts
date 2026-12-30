@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
+import { put } from "@vercel/blob";
 import { prisma } from "@/lib/prisma";
 import type { ActorContext } from "@/lib/domain/types";
 import { isStagingEnvironment } from "@/lib/env-safety";
@@ -145,7 +146,18 @@ export async function saveAppAttachmentFile(params: {
   const buffer = Buffer.from(await params.file.arrayBuffer());
   let storageKey = randomKey;
 
-  if (hasCloudinaryConfig()) {
+  if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
+    const folder =
+      params.kind === "VOICE_NOTE"
+        ? "am-jewellers-v2/app-media/audio"
+        : "am-jewellers-v2/app-media/images";
+    const blob = await put(`${folder}/${randomKey}`, buffer, {
+      access: "public",
+      contentType: mime,
+      addRandomSuffix: false,
+    });
+    storageKey = blob.url;
+  } else if (hasCloudinaryConfig()) {
     const publicId = randomKey.replace(/\.[^.]+$/, "");
     storageKey = await uploadAppMediaToCloudinary(
       buffer,

@@ -24,6 +24,20 @@ export async function GET(
       return new NextResponse("Forbidden", { status: 403 });
     }
 
+    // Fast-path: for Vercel Blob CDN URLs, redirect directly to Mumbai edge CDN
+    // after authorization passes (eliminates serverless proxy latency & double bandwidth)
+    if (
+      access.attachment.storageKey.startsWith("https://") &&
+      access.attachment.storageKey.includes(".blob.vercel-storage.com/")
+    ) {
+      return NextResponse.redirect(access.attachment.storageKey, {
+        status: 302,
+        headers: {
+          "Cache-Control": "private, max-age=3600",
+        },
+      });
+    }
+
     let data: Uint8Array;
     if (
       access.attachment.storageKey.startsWith("https://") ||
@@ -40,16 +54,13 @@ export async function GET(
       data = new Uint8Array(await fs.readFile(fullPath));
     }
 
-    const isPublic = access.attachment.scope === "PUBLIC_CATALOGUE";
     return new NextResponse(Buffer.from(data), {
       status: 200,
       headers: {
         "Content-Type": access.attachment.mimeType,
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'",
-        "Cache-Control": isPublic
-          ? "private, max-age=3600"
-          : "private, no-store, no-cache, must-revalidate",
+        "Cache-Control": "private, max-age=86400, immutable",
       },
     });
   } catch {

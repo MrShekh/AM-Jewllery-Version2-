@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { StagingBanner } from "@/components/StagingBanner";
 import { VoiceRecorderInput } from "@/components/customer-app/VoiceRecorderInput";
 import {
+  compressImageFileForUpload,
+  safeParseJsonResponse,
+} from "@/lib/image-upload";
+import {
   clearAllClientCache,
   fetchActorCached,
   getCachedActor,
@@ -538,23 +542,30 @@ export default function CustomerAppPage() {
     setUploadingCustomPhoto(true);
     setError(null);
     try {
-      const uploadedIds: string[] = [];
-      for (const file of Array.from(files)) {
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("kind", "IMAGE");
-        fd.append("scope", "PRIVATE");
-        const res = await fetch("/api/app-attachments", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          setError(data.error || "Image upload failed");
-        } else if (data.attachment?.id) {
-          uploadedIds.push(data.attachment.id);
-        }
+      const results = await Promise.all(
+        Array.from(files).map(async (rawFile) => {
+          const compressed = await compressImageFileForUpload(rawFile, 1280, 0.8);
+          const fd = new FormData();
+          fd.append("file", compressed);
+          fd.append("kind", "IMAGE");
+          fd.append("scope", "PRIVATE");
+          const res = await fetch("/api/app-attachments", { method: "POST", body: fd });
+          const data = await safeParseJsonResponse<{
+            ok?: boolean;
+            error?: string;
+            attachment?: { id?: string };
+          }>(res);
+          if (!res.ok || !data.ok || !data.attachment?.id) {
+            throw new Error(data.error || "Image upload failed");
+          }
+          return data.attachment.id;
+        })
+      );
+      if (results.length > 0) {
+        setCustomMediaIds((prev) => [...prev, ...results]);
       }
-      if (uploadedIds.length > 0) {
-        setCustomMediaIds((prev) => [...prev, ...uploadedIds]);
-      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Image upload failed");
     } finally {
       setUploadingCustomPhoto(false);
     }
@@ -701,12 +712,17 @@ export default function CustomerAppPage() {
     setError(null);
     setMessage(null);
     try {
+      const compressed = await compressImageFileForUpload(file, 900, 0.8);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", compressed);
       fd.append("kind", "IMAGE");
       fd.append("scope", "PUBLIC");
       const upRes = await fetch("/api/app-attachments", { method: "POST", body: fd });
-      const upData = await upRes.json();
+      const upData = await safeParseJsonResponse<{
+        ok?: boolean;
+        error?: string;
+        attachment?: { id?: string };
+      }>(upRes);
       if (!upRes.ok || !upData.ok || !upData.attachment?.id) {
         setError(upData.error || "Photo upload failed");
         return;
@@ -2420,23 +2436,29 @@ export default function CustomerAppPage() {
                                 if (!file) return;
                                 setUploadingEditPhoto(true);
                                 try {
+                                  const compressed = await compressImageFileForUpload(file, 1280, 0.8);
                                   const fd = new FormData();
-                                  fd.append("file", file);
+                                  fd.append("file", compressed);
                                   fd.append("kind", "IMAGE");
                                   fd.append("scope", "PRIVATE");
                                   const res = await fetch("/api/app-attachments", {
                                     method: "POST",
                                     body: fd,
                                   });
-                                  const d = await res.json();
-                                  if (res.ok && d.ok && d.attachment?.id) {
+                                  const d = await safeParseJsonResponse<{
+                                    ok?: boolean;
+                                    error?: string;
+                                    attachment?: { id?: string };
+                                  }>(res);
+                                  const newAttId = d.attachment?.id;
+                                  if (res.ok && d.ok && newAttId) {
                                     setEditingOrderItem((prev) =>
                                       prev
                                         ? {
                                             ...prev,
                                             referenceMediaIds: [
                                               ...prev.referenceMediaIds,
-                                              d.attachment.id,
+                                              newAttId,
                                             ],
                                           }
                                         : prev
@@ -2767,23 +2789,29 @@ export default function CustomerAppPage() {
                                 if (!file) return;
                                 setUploadingEditPhoto(true);
                                 try {
+                                  const compressed = await compressImageFileForUpload(file, 1280, 0.8);
                                   const fd = new FormData();
-                                  fd.append("file", file);
+                                  fd.append("file", compressed);
                                   fd.append("kind", "IMAGE");
                                   fd.append("scope", "PRIVATE");
                                   const res = await fetch("/api/app-attachments", {
                                     method: "POST",
                                     body: fd,
                                   });
-                                  const d = await res.json();
-                                  if (res.ok && d.ok && d.attachment?.id) {
+                                  const d = await safeParseJsonResponse<{
+                                    ok?: boolean;
+                                    error?: string;
+                                    attachment?: { id?: string };
+                                  }>(res);
+                                  const newAttId = d.attachment?.id;
+                                  if (res.ok && d.ok && newAttId) {
                                     setEditingOrderItem((prev) =>
                                       prev
                                         ? {
                                             ...prev,
                                             referenceMediaIds: [
                                               ...prev.referenceMediaIds,
-                                              d.attachment.id,
+                                              newAttId,
                                             ],
                                           }
                                         : prev
