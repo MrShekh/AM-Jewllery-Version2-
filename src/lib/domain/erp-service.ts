@@ -6100,6 +6100,171 @@ export class ErpDomainService {
     });
   }
 
+  public async getSingleRegisterOrder(
+    actor: ActorContext,
+    orderId: string
+  ) {
+    const validActor = this.assertAuthenticated(actor);
+    return this.repo.runReadOnly(async (tx) => {
+      const o = await tx.getOrderById(validActor.organizationId, orderId);
+      if (!o) {
+        throw new NotFoundError(`Order ${orderId} not found`);
+      }
+      const [
+        customer,
+        purity,
+        karigars,
+        orderProcsRaw,
+        orderVisits,
+        orderStones,
+        orderLosses,
+        orderMovements,
+        stockAccounts,
+      ] = await Promise.all([
+        tx.getCustomerById(validActor.organizationId, o.customerId),
+        tx.getPurityById(validActor.organizationId, o.purityId),
+        tx.listKarigars(validActor.organizationId),
+        tx.listOrderProcesses(validActor.organizationId, o.id),
+        tx.listProcessVisits(validActor.organizationId, o.id),
+        tx.listStoneComponentEntries(validActor.organizationId, o.id),
+        tx.listProcessLossRecords(validActor.organizationId, o.id),
+        tx.listMetalMovements(validActor.organizationId, o.id),
+        tx.listStockAccounts(validActor.organizationId),
+      ]);
+      if (!customer || !purity) {
+        throw new NotFoundError(`Customer or Purity missing for order ${o.id}`);
+      }
+
+      const karigarMap = new Map(karigars.map((k) => [k.id, k]));
+      const jtxIds = Array.from(
+        new Set(
+          orderMovements
+            .map((m) => m.journalTransactionId)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      const jtxList = await Promise.all(
+        jtxIds.map((jid) =>
+          tx.getJournalTransactionById(validActor.organizationId, jid)
+        )
+      );
+      const jtxMap = new Map(
+        jtxList
+          .filter((j): j is NonNullable<typeof j> => Boolean(j))
+          .map((j) => [j.id, j])
+      );
+      const adminPool = stockAccounts.find(
+        (a) => a.accountType === "ADMIN_KARAT_POOL" && a.purityId === o.purityId
+      );
+      const orderProcs = [...orderProcsRaw].sort(
+        (a, b) => a.canonicalSequence - b.canonicalSequence
+      );
+      const filingProc = orderProcs.find((p) => p.processType === "FILING");
+
+      const rawFilingIssues = filingProc
+        ? orderMovements
+            .filter(
+              (m) =>
+                m.orderProcessId === filingProc.id &&
+                (m.movementType === "ADMIN_ISSUE_TO_ORDER" ||
+                  m.movementType === "ADDITIONAL_ADMIN_ISSUE" ||
+                  m.movementType === "FILING_CORRECTION" ||
+                  m.movementType === "FILING_UNUSED_RETURN")
+            )
+            .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        : [];
+
+      const filingIssues = rawFilingIssues.map((m, idx) => {
+        const linkedJtx = m.journalTransactionId
+          ? jtxMap.get(m.journalTransactionId)
+          : undefined;
+        const kar = m.karigarId ? karigarMap.get(m.karigarId) : undefined;
+        const isReduction =
+          m.movementType === "FILING_UNUSED_RETURN" ||
+          (m.movementType === "FILING_CORRECTION" &&
+            m.fromProcessType === "FILING");
+        const signedPhys = isReduction
+          ? m.netMetalWeight.neg()
+          : m.netMetalWeight;
+        const signedFine = isReduction
+          ? m.fineEquivalentWeight.neg()
+          : m.fineEquivalentWeight;
+        const label =
+          m.movementType === "ADMIN_ISSUE_TO_ORDER"
+            ? "Initial issue"
+            : m.movementType === "ADDITIONAL_ADMIN_ISSUE"
+            ? "Additional issue"
+            : m.movementType === "FILING_UNUSED_RETURN"
+            ? "Unused return"
+            : isReduction
+            ? "Correction (-)"
+            : "Correction (+)";
+        return {
+          id: m.id,
+          issueNumber: idx + 1,
+          label,
+          movementType: m.movementType,
+          weightGrams: signedPhys.toFixed(3),
+          fineWeightGrams: signedFine.toFixed(3),
+          businessDate: m.businessDate.toISOString(),
+          karigarId: m.karigarId,
+          karigarName: kar ? `${kar.name} (${kar.karigarCode})` : null,
+          notes: m.notes,
+          isReversed: Boolean(linkedJtx?.isReversed),
+          createdAt: m.createdAt.toISOString(),
+        };
+      });
+
+      let validFilingIn = ZERO;
+      if (filingProc) {
+        for (const m of orderMovements) {
+          if (m.orderProcessId !== filingProc.id) continue;
+          const linkedJtx = m.journalTransactionId
+            ? jtxMap.get(m.journalTransactionId)
+            : undefined;
+          if (linkedJtx?.isReversed) continue;
+          if (
+            m.movementType === "ADMIN_ISSUE_TO_ORDER" ||
+            m.movementType === "ADDITIONAL_ADMIN_ISSUE"
+          ) {
+            validFilingIn = roundInternal(validFilingIn.add(m.netMetalWeight));
+          } else if (m.movementType === "REVERSAL") {
+            validFilingIn = roundInternal(validFilingIn.sub(m.netMetalWeight));
+          }
+        }
+        if (validFilingIn.lt(ZERO)) validFilingIn = ZERO;
+      }
+
+      return {
+        order: o,
+        monthKey: getKolkataMonthKey(o.orderDate),
+        customer,
+        purity,
+        adminAvailablePhysicalWeight: adminPool
+          ? adminPool.cachedPhysicalBalance.toFixed(3)
+          : "0.000",
+        filingIssues,
+        filingValidIssuedWeight: validFilingIn.toFixed(3),
+        processes: orderProcs.map((p) => ({
+          ...p,
+          karigar: p.assignedKarigarId
+            ? karigarMap.get(p.assignedKarigarId) ?? null
+            : null,
+        })),
+        visits: orderVisits.map((v) => ({
+          ...v,
+          karigar: karigarMap.get(v.karigarId) ?? null,
+        })),
+        stoneComponents: orderStones,
+        lossRecords: orderLosses.map((l) => ({
+          ...l,
+          karigar: karigarMap.get(l.karigarId) ?? null,
+        })),
+        movements: orderMovements,
+      };
+    });
+  }
+
   public async listRegisterOrders(
     actor: ActorContext,
     filters?: {
@@ -6156,16 +6321,47 @@ export class ErpDomainService {
         .sort()
         .reverse();
 
+      const procsByOrder = new Map<string, typeof processes>();
+      for (const p of processes) {
+        const list = procsByOrder.get(p.orderId);
+        if (list) list.push(p);
+        else procsByOrder.set(p.orderId, [p]);
+      }
+      const visitsByOrder = new Map<string, typeof visits>();
+      for (const v of visits) {
+        const list = visitsByOrder.get(v.orderId);
+        if (list) list.push(v);
+        else visitsByOrder.set(v.orderId, [v]);
+      }
+      const stonesByOrder = new Map<string, typeof stones>();
+      for (const s of stones) {
+        const list = stonesByOrder.get(s.orderId);
+        if (list) list.push(s);
+        else stonesByOrder.set(s.orderId, [s]);
+      }
+      const lossesByOrder = new Map<string, typeof losses>();
+      for (const l of losses) {
+        const list = lossesByOrder.get(l.orderId);
+        if (list) list.push(l);
+        else lossesByOrder.set(l.orderId, [l]);
+      }
+      const movementsByOrder = new Map<string, typeof movements>();
+      for (const m of movements) {
+        const list = movementsByOrder.get(m.orderId);
+        if (list) list.push(m);
+        else movementsByOrder.set(m.orderId, [m]);
+      }
+
       const rows = orders.map((o) => {
         const customer = customerMap.get(o.customerId)!;
         const purity = purityMap.get(o.purityId)!;
-        const orderProcs = processes
-          .filter((p) => p.orderId === o.id)
-          .sort((a, b) => a.canonicalSequence - b.canonicalSequence);
-        const orderVisits = visits.filter((v) => v.orderId === o.id);
-        const orderStones = stones.filter((s) => s.orderId === o.id);
-        const orderLosses = losses.filter((l) => l.orderId === o.id);
-        const orderMovements = movements.filter((m) => m.orderId === o.id);
+        const orderProcs = (procsByOrder.get(o.id) ?? []).sort(
+          (a, b) => a.canonicalSequence - b.canonicalSequence
+        );
+        const orderVisits = visitsByOrder.get(o.id) ?? [];
+        const orderStones = stonesByOrder.get(o.id) ?? [];
+        const orderLosses = lossesByOrder.get(o.id) ?? [];
+        const orderMovements = movementsByOrder.get(o.id) ?? [];
         const filingProc = orderProcs.find((p) => p.processType === "FILING");
         const adminPool = adminPoolByPurityId.get(o.purityId);
 

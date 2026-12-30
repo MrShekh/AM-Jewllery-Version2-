@@ -33,109 +33,14 @@ export type WeightIncreaseSource =
   | "FRESH_ADMIN_GOLD"
   | "CORRECTION";
 
-let ensureFlexSchemaPromise: Promise<void> | null = null;
-
 /**
- * Idempotently ensures new flexible workflow columns/tables exist in PostgreSQL
- * even before `prisma db push` is run manually on production.
+ * All flexible workflow columns, indexes, and tables (ProcessCheckpoint,
+ * lastWeighedMetalWeight, extraGoldAddedWeight, registerSheetId, REPAIRING)
+ * are already migrated in prisma/schema.prisma and live in PostgreSQL.
+ * Kept as a 0ms no-op so runtime API routes never execute DDL locks.
  */
 export async function ensureFlexibleWorkflowSchema(): Promise<void> {
-  if (!ensureFlexSchemaPromise) {
-    ensureFlexSchemaPromise = (async () => {
-      await prisma.$executeRawUnsafe(`
-        DO $$ BEGIN
-          ALTER TYPE "ProcessType" ADD VALUE IF NOT EXISTS 'REPAIRING';
-        EXCEPTION WHEN duplicate_object THEN NULL;
-        END $$;
-      `);
-      await prisma.$executeRawUnsafe(`
-        DROP INDEX IF EXISTS "OrderProcess_orderId_processType_key";
-      `);
-      await prisma.$executeRawUnsafe(`
-        CREATE INDEX IF NOT EXISTS "OrderProcess_orderId_processType_idx"
-        ON "OrderProcess"("orderId", "processType");
-      `);
-      await prisma.$executeRawUnsafe(`
-        ALTER TABLE "ProcessVisit"
-        ADD COLUMN IF NOT EXISTS "lastWeighedMetalWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS "extraGoldAddedWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS "isPieceSplit" BOOLEAN NOT NULL DEFAULT false,
-        ADD COLUMN IF NOT EXISTS "heldByAdmin" BOOLEAN NOT NULL DEFAULT false;
-      `);
-      await prisma.$executeRawUnsafe(`
-        CREATE TABLE IF NOT EXISTS "ProcessCheckpoint" (
-          "id" TEXT NOT NULL,
-          "organizationId" TEXT NOT NULL,
-          "orderId" TEXT NOT NULL,
-          "orderProcessId" TEXT NOT NULL,
-          "processVisitId" TEXT NOT NULL,
-          "karigarId" TEXT NOT NULL,
-          "businessDate" TIMESTAMP(3) NOT NULL,
-          "previousMetalWeight" DECIMAL(18,6) NOT NULL,
-          "extraGoldAddedWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
-          "extraMetalReturnedWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
-          "weighedMetalWeight" DECIMAL(18,6) NOT NULL,
-          "weighedStoneWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
-          "newlyRecordedLossWeight" DECIMAL(18,6) NOT NULL DEFAULT 0,
-          "heldByAdminAfterWeigh" BOOLEAN NOT NULL DEFAULT false,
-          "notes" TEXT,
-          "idempotencyKey" TEXT NOT NULL,
-          "createdById" TEXT NOT NULL,
-          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          CONSTRAINT "ProcessCheckpoint_pkey" PRIMARY KEY ("id")
-        );
-      `);
-      await prisma.$executeRawUnsafe(`
-        CREATE UNIQUE INDEX IF NOT EXISTS "ProcessCheckpoint_idempotencyKey_key"
-        ON "ProcessCheckpoint"("idempotencyKey");
-      `);
-      await prisma.$executeRawUnsafe(`
-        DO $$
-        DECLARE
-          has_visit_col BOOLEAN;
-          has_loss_col BOOLEAN;
-        BEGIN
-          SELECT EXISTS (
-            SELECT 1 FROM information_schema.columns
-            WHERE table_name = 'ProcessVisit' AND column_name = 'registerSheetId'
-          ) INTO has_visit_col;
-
-          SELECT EXISTS (
-            SELECT 1 FROM information_schema.columns
-            WHERE table_name = 'ProcessLossRecord' AND column_name = 'registerSheetId'
-          ) INTO has_loss_col;
-
-          IF NOT has_visit_col THEN
-            ALTER TABLE "ProcessVisit" ADD COLUMN "registerSheetId" TEXT;
-            UPDATE "ProcessVisit" pv
-            SET "registerSheetId" = o."registerSheetId"
-            FROM "Order" o
-            WHERE pv."orderId" = o."id" AND o."registerSheetId" IS NOT NULL;
-          END IF;
-
-          IF NOT has_loss_col THEN
-            ALTER TABLE "ProcessLossRecord" ADD COLUMN "registerSheetId" TEXT;
-            UPDATE "ProcessLossRecord" plr
-            SET "registerSheetId" = o."registerSheetId"
-            FROM "Order" o
-            WHERE plr."orderId" = o."id" AND o."registerSheetId" IS NOT NULL;
-          END IF;
-        END $$;
-      `);
-      await prisma.$executeRawUnsafe(`
-        CREATE INDEX IF NOT EXISTS "ProcessVisit_org_sheet_idx"
-        ON "ProcessVisit"("organizationId", "registerSheetId");
-      `);
-      await prisma.$executeRawUnsafe(`
-        CREATE INDEX IF NOT EXISTS "ProcessLossRecord_org_sheet_idx"
-        ON "ProcessLossRecord"("organizationId", "registerSheetId");
-      `);
-    })().catch((err) => {
-      ensureFlexSchemaPromise = null;
-      throw err;
-    });
-  }
-  return ensureFlexSchemaPromise;
+  return;
 }
 
 type TxClient = Prisma.TransactionClient;

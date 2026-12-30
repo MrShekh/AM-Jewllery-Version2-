@@ -509,6 +509,39 @@ function ProductionRegisterContent() {
     ]
   );
 
+  const refreshSingleOrder = useCallback(async (orderId: string) => {
+    try {
+      const res = await fetch(
+        `/api/orders?orderId=${encodeURIComponent(orderId)}`,
+        { cache: "no-store" }
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        row?: RegisterOrderRow;
+      };
+      if (!res.ok || !data.ok || !data.row) {
+        await loadRegister(true);
+        return;
+      }
+      const updated = data.row;
+      setRows((prev) =>
+        prev.map((r) => {
+          if (r.order.id === updated.order.id) return updated;
+          if (r.purity.id === updated.purity.id) {
+            return {
+              ...r,
+              adminAvailablePhysicalWeight:
+                updated.adminAvailablePhysicalWeight,
+            };
+          }
+          return r;
+        })
+      );
+    } catch {
+      await loadRegister(true);
+    }
+  }, [loadRegister]);
+
   useEffect(() => {
     loadRegister();
   }, [loadRegister]);
@@ -727,7 +760,7 @@ function ProductionRegisterContent() {
         setRepairNotes("");
         setIsRepairing(true);
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -768,7 +801,7 @@ function ProductionRegisterContent() {
           setActiveProcessType(data.processType);
         }
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -808,7 +841,7 @@ function ProductionRegisterContent() {
           `Bag #${selectedOrderRow.order.bagNumber} reopened to Production (${data.reopenedWeight} g returned from Finished Goods). You can now Undo Last Step, Send Back for Repair, or edit Karat.`
         );
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -848,7 +881,7 @@ function ProductionRegisterContent() {
         setStageAddGoldNotes("");
         setShowStageAddGoldBox(false);
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -885,7 +918,7 @@ function ProductionRegisterContent() {
         setActiveProcessType(moveTargetStage as ProcessType);
         setMoveTargetStage("");
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -972,7 +1005,7 @@ function ProductionRegisterContent() {
         setRemovedStoneWeight("");
         setMarkExtraAsMeena(true);
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1010,7 +1043,7 @@ function ProductionRegisterContent() {
           `Returned ${data.returnedWeight} g unused to Admin. Net Filing IN is now ${data.netIssuedWeight} g.`
         );
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1048,7 +1081,7 @@ function ProductionRegisterContent() {
           `Corrected Filing IN to ${data.netIssuedWeight} g (adjustment ${data.deltaWeight} g).`
         );
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1200,7 +1233,7 @@ function ProductionRegisterContent() {
           }: Loss ${data.rawLossWeight} g (${data.fineLossWeight} g fine)`
         );
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1269,7 +1302,7 @@ function ProductionRegisterContent() {
           } g.`
         );
         lastSyncedOrderIdRef.current = null;
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1304,7 +1337,7 @@ function ProductionRegisterContent() {
         setActionSuccess(
           `Order Completed! Finished Net Gold: ${data.finishedNetMetalWeight} g (${data.finishedFineWeight} g fine). Process losses are now ELIGIBLE.`
         );
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1384,7 +1417,7 @@ function ProductionRegisterContent() {
       setCancelReason("");
         setShowMeltModal(false);
         setActionSuccess(`Order status updated to ${data.status}`);
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -1466,7 +1499,7 @@ function ProductionRegisterContent() {
         setActionSuccess(
           `Melted Bag #${selectedOrderRow.order.bagNumber} → returned ${data.returnedPhysicalWeight}g (${data.returnedFineWeight}g fine) to ${data.targetPurityLabel}${lossNote}. Karigar losses kept intact.`
         );
-        await loadRegister();
+        await refreshSingleOrder(selectedOrderRow.order.id);
       }
     } finally {
       setSubmittingAction(false);
@@ -5371,7 +5404,7 @@ function ProductionRegisterContent() {
                       setActionSuccess(
                         `Updated details for Bag #${selectedOrderRow.order.bagNumber}`
                       );
-                      await loadRegister(true);
+                      await refreshSingleOrder(selectedOrderRow.order.id);
                     }
                   } catch (err) {
                     setActionError(
@@ -5884,7 +5917,7 @@ function ProductionRegisterContent() {
                         setActionSuccess(
                           `Adjusted +${weightGainPrompt.gainGrams} g against karigar balance (${PROCESS_DISPLAY_LABELS[activeProcessObj.processType]}).`
                         );
-                        await loadRegister();
+                        await refreshSingleOrder(selectedOrderRow.order.id);
                       }
                     } finally {
                       setSubmittingAction(false);
@@ -5960,7 +5993,7 @@ function ProductionRegisterContent() {
                         setActionSuccess(
                           `Deducted +${weightGainPrompt.gainGrams} g from Admin Stock and closed ${PROCESS_DISPLAY_LABELS[activeProcessObj.processType]}.`
                         );
-                        await loadRegister();
+                        await refreshSingleOrder(selectedOrderRow.order.id);
                       }
                     } finally {
                       setSubmittingAction(false);

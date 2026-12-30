@@ -38,55 +38,6 @@ export function resolveAppAttachmentDir(): string {
   return path.join(base, "app-media");
 }
 
-function hasCloudinaryConfig(): boolean {
-  return (
-    Boolean(process.env.CLOUDINARY_CLOUD_NAME?.trim()) &&
-    Boolean(process.env.CLOUDINARY_API_KEY?.trim()) &&
-    Boolean(process.env.CLOUDINARY_API_SECRET?.trim())
-  );
-}
-
-async function uploadAppMediaToCloudinary(
-  buffer: Buffer,
-  mimeType: string,
-  publicId: string,
-  kind: "IMAGE" | "VOICE_NOTE"
-): Promise<string> {
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME!.trim();
-  const apiKey = process.env.CLOUDINARY_API_KEY!.trim();
-  const apiSecret = process.env.CLOUDINARY_API_SECRET!.trim();
-
-  const timestamp = Math.floor(Date.now() / 1000).toString();
-  const folder = "am-jewellers-v2/app-media";
-  const toSign = `folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
-  const signature = crypto.createHash("sha1").update(toSign).digest("hex");
-
-  const dataUri = `data:${mimeType};base64,${buffer.toString("base64")}`;
-  const form = new FormData();
-  form.append("file", dataUri);
-  form.append("api_key", apiKey);
-  form.append("timestamp", timestamp);
-  form.append("folder", folder);
-  form.append("public_id", publicId);
-  form.append("signature", signature);
-
-  const resourceType = kind === "VOICE_NOTE" ? "video" : "image";
-  const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/upload`,
-    { method: "POST", body: form }
-  );
-  const data = (await res.json()) as {
-    secure_url?: string;
-    error?: { message?: string };
-  };
-  if (!res.ok || !data.secure_url) {
-    throw new Error(
-      data.error?.message || `Cloudinary upload failed (${res.status})`
-    );
-  }
-  return data.secure_url;
-}
-
 export function extForMime(mime: string): string {
   switch (mime.toLowerCase()) {
     case "image/png":
@@ -157,14 +108,6 @@ export async function saveAppAttachmentFile(params: {
       addRandomSuffix: false,
     });
     storageKey = blob.url;
-  } else if (hasCloudinaryConfig()) {
-    const publicId = randomKey.replace(/\.[^.]+$/, "");
-    storageKey = await uploadAppMediaToCloudinary(
-      buffer,
-      mime,
-      publicId,
-      params.kind
-    );
   } else {
     const dir = resolveAppAttachmentDir();
     await fs.mkdir(dir, { recursive: true });

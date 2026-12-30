@@ -129,6 +129,14 @@ export async function GET(req: NextRequest) {
         nextBagNumber: computeNextBagNumber(existing.map((o) => o.bagNumber)),
       });
     }
+    const singleOrderId = sp.get("orderId")?.trim();
+    if (singleOrderId) {
+      const row = await erpService.getSingleRegisterOrder(actor, singleOrderId);
+      return NextResponse.json({
+        ok: true,
+        row: serializeOrderRow(row),
+      });
+    }
     if (sp.get("lite") === "1") {
       const liteOrders = await prisma.order.findMany({
         where: {
