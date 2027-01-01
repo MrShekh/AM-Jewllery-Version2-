@@ -24,6 +24,15 @@ export const ALLOWED_AUDIO_MIMES = new Set([
   "audio/aac",
 ]);
 
+export const ALLOWED_VIDEO_MIMES = new Set([
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "video/3gpp",
+]);
+
+export const MAX_VIDEO_BYTES = 15 * 1024 * 1024; // 15 MB
+
 export function resolveAppAttachmentDir(): string {
   const configured =
     process.env.UPLOAD_STORAGE_DIR ||
@@ -62,6 +71,14 @@ export function extForMime(mime: string): string {
       return ".wav";
     case "audio/aac":
       return ".aac";
+    case "video/mp4":
+      return ".mp4";
+    case "video/quicktime":
+      return ".mov";
+    case "video/webm":
+      return ".webm";
+    case "video/3gpp":
+      return ".3gp";
     default:
       return ".bin";
   }
@@ -70,7 +87,7 @@ export function extForMime(mime: string): string {
 export async function saveAppAttachmentFile(params: {
   actor: ActorContext;
   file: File;
-  kind: "IMAGE" | "VOICE_NOTE";
+  kind: "IMAGE" | "VOICE_NOTE" | "VIDEO";
   scope?: "PUBLIC_CATALOGUE" | "PRIVATE";
   customerId?: string | null;
   requestId?: string | null;
@@ -83,6 +100,13 @@ export async function saveAppAttachmentFile(params: {
     }
     if (params.file.size > 8 * 1024 * 1024) {
       throw new Error("Image must be under 8 MB.");
+    }
+  } else if (params.kind === "VIDEO") {
+    if (!ALLOWED_VIDEO_MIMES.has(mime)) {
+      throw new Error("Only MP4, MOV, or WEBM videos are allowed.");
+    }
+    if (params.file.size > MAX_VIDEO_BYTES) {
+      throw new Error("Video must be under 15 MB (approx. 15–20 seconds).");
     }
   } else {
     if (!ALLOWED_AUDIO_MIMES.has(mime)) {
@@ -101,6 +125,8 @@ export async function saveAppAttachmentFile(params: {
     const folder =
       params.kind === "VOICE_NOTE"
         ? "am-jewellers-v2/app-media/audio"
+        : params.kind === "VIDEO"
+        ? "am-jewellers-v2/app-media/videos"
         : "am-jewellers-v2/app-media/images";
     const blob = await put(`${folder}/${randomKey}`, buffer, {
       access: "public",

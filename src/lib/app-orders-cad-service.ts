@@ -21,7 +21,7 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
   const todayStart = new Date();
   todayStart.setUTCHours(0, 0, 0, 0);
 
-  const [requests, cadDesigners, ordersWithCad, appUsers] = await Promise.all([
+  const [requests, cadDesigners, ordersWithCad, appUsers, videoAttachments] = await Promise.all([
     prisma.customerOrderRequest.findMany({
       where: { organizationId: actor.organizationId },
       orderBy: { submittedAt: "desc" },
@@ -127,7 +127,12 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
         },
       },
     }),
+    prisma.appAttachment.findMany({
+      where: { organizationId: actor.organizationId, kind: "VIDEO" },
+      select: { id: true },
+    }),
   ]);
+  const videoIdSet = new Set(videoAttachments.map((v) => v.id));
 
   const newToday = requests.filter((r) => r.submittedAt >= todayStart).length;
   const awaitingApproval = requests.filter(
@@ -260,7 +265,12 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
         ...it,
         targetWeight: it.targetWeight ? Number(it.targetWeight).toFixed(3) : null,
         designSnapshot: safeObj(it.designSnapshotJson),
-        referenceMediaIds: safeArr(it.referenceMediaIdsJson),
+        referenceMediaIds: safeArr(it.referenceMediaIdsJson).filter(
+          (mid) => !videoIdSet.has(mid)
+        ),
+        videoAttachmentIds: safeArr(it.referenceMediaIdsJson).filter((mid) =>
+          videoIdSet.has(mid)
+        ),
       })),
     })),
     unlinkedApprovedItems,
@@ -278,7 +288,7 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
       purity: o.purity,
       cadAssignment: o.cadAssignment,
       linkedMedia: o.requestBagLinks.flatMap((l) => {
-        const media: Array<{ id: string; kind: "IMAGE" | "VOICE_NOTE"; label: string }> = [];
+        const media: Array<{ id: string; kind: "IMAGE" | "VOICE_NOTE" | "VIDEO"; label: string }> = [];
         if (l.requestItem.voiceAttachmentId) {
           media.push({
             id: l.requestItem.voiceAttachmentId,
@@ -287,10 +297,11 @@ export async function getManagerAppOrdersWorkspace(actor: ActorContext) {
           });
         }
         for (const mid of safeArr(l.requestItem.referenceMediaIdsJson)) {
+          const isVideo = videoIdSet.has(mid);
           media.push({
             id: mid,
-            kind: "IMAGE",
-            label: `${l.requestItem.request.requestNumber} Ref Image`,
+            kind: isVideo ? "VIDEO" : "IMAGE",
+            label: `${l.requestItem.request.requestNumber} ${isVideo ? "Customer Video" : "Ref Image"}`,
           });
         }
         return media;

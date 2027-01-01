@@ -4,8 +4,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation";
 import { StagingBanner } from "@/components/StagingBanner";
 import { VoiceRecorderInput } from "@/components/customer-app/VoiceRecorderInput";
+import { upload as uploadBlobDirect } from "@vercel/blob/client";
 import {
+  captureVideoThumbnail,
   compressImageFileForUpload,
+  MAX_CUSTOMER_VIDEO_BYTES,
   safeParseJsonResponse,
 } from "@/lib/image-upload";
 import {
@@ -206,7 +209,10 @@ export default function CustomerAppPage() {
   const [customInstructions, setCustomInstructions] = useState("");
   const [customVoiceId, setCustomVoiceId] = useState<string | null>(null);
   const [customMediaIds, setCustomMediaIds] = useState<string[]>([]);
+  const [customVideoId, setCustomVideoId] = useState<string | null>(null);
+  const [customVideoThumbId, setCustomVideoThumbId] = useState<string | null>(null);
   const [uploadingCustomPhoto, setUploadingCustomPhoto] = useState(false);
+  const [uploadingCustomVideo, setUploadingCustomVideo] = useState(false);
   const [editingOrderItem, setEditingOrderItem] = useState<{
     requestId: string;
     itemId: string;
@@ -571,6 +577,86 @@ export default function CustomerAppPage() {
     }
   }
 
+  async function uploadCustomDraftVideo(file: File | null) {
+    if (!file) return;
+    if (!file.type.startsWith("video/")) {
+      setError("Please select a valid video file (MP4, MOV, or WEBM).");
+      return;
+    }
+    if (file.size > MAX_CUSTOMER_VIDEO_BYTES) {
+      setError(
+        `Video is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Max allowed is 15 MB (~15–20 seconds).`
+      );
+      return;
+    }
+    setUploadingCustomVideo(true);
+    setError(null);
+    try {
+      // 1. Auto-capture lightweight ~80 KB JPEG thumbnail on the phone so Bags & Job Cards
+      //    always have a crisp still photo even if the customer uploads only a video
+      const thumbFile = await captureVideoThumbnail(file).catch(() => null);
+      let thumbAttachmentId: string | null = null;
+      if (thumbFile) {
+        const tfd = new FormData();
+        tfd.append("file", thumbFile);
+        tfd.append("kind", "IMAGE");
+        tfd.append("scope", "PRIVATE");
+        const tRes = await fetch("/api/app-attachments", {
+          method: "POST",
+          body: tfd,
+        });
+        const tJson = await safeParseJsonResponse<{
+          ok?: boolean;
+          attachment?: { id?: string };
+        }>(tRes);
+        if (tRes.ok && tJson.ok && tJson.attachment?.id) {
+          thumbAttachmentId = tJson.attachment.id;
+        }
+      }
+
+      // 2. Upload video directly from phone to Mumbai Vercel Blob (bypasses 4.5 MB API cap)
+      const safeName = (file.name || "design_video.mp4").replace(/[^a-zA-Z0-9._-]/g, "_");
+      const blob = await uploadBlobDirect(
+        `am-jewellers-v2/app-media/videos/${Date.now()}_${safeName}`,
+        file,
+        {
+          access: "public",
+          handleUploadUrl: "/api/app-attachments/video-upload",
+        }
+      );
+
+      // 3. Register uploaded Blob video as an AppAttachment (kind: VIDEO)
+      const regRes = await fetch("/api/app-attachments/video-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "REGISTER_VIDEO",
+          blobUrl: blob.url,
+          originalName: file.name || "design_video.mp4",
+          mimeType: file.type || "video/mp4",
+          sizeBytes: file.size,
+        }),
+      });
+      const regData = await safeParseJsonResponse<{
+        ok?: boolean;
+        error?: string;
+        attachment?: { id?: string };
+      }>(regRes);
+      if (!regRes.ok || !regData.ok || !regData.attachment?.id) {
+        throw new Error(regData.error || "Failed to save uploaded video");
+      }
+
+      setCustomVideoId(regData.attachment.id);
+      if (thumbAttachmentId) {
+        setCustomVideoThumbId(thumbAttachmentId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Video upload failed");
+    } finally {
+      setUploadingCustomVideo(false);
+    }
+  }
+
   function resetCustomDraft() {
     setCustomTitle("");
     setCustomPurityId(orderPurities[0]?.id || "");
@@ -582,6 +668,8 @@ export default function CustomerAppPage() {
     setCustomInstructions("");
     setCustomVoiceId(null);
     setCustomMediaIds([]);
+    setCustomVideoId(null);
+    setCustomVideoThumbId(null);
   }
 
   function addCustomDraftToCart(e: React.FormEvent) {
@@ -590,8 +678,8 @@ export default function CustomerAppPage() {
     const title = customTitle.trim();
     const purityId = customPurityId || orderPurities[0]?.id || "";
     const weightNum = Number(customWeight);
-    if (customMediaIds.length === 0) {
-      setError("Please upload at least 1 Reference Photo for your custom order.");
+    if (customMediaIds.length === 0 && !customVideoId) {
+      setError("Please upload at least 1 Reference Photo or Short Video for your custom order.");
       return;
     }
     if (!title) {
@@ -610,6 +698,18 @@ export default function CustomerAppPage() {
       setError("Please enter Size.");
       return;
     }
+    // Photo always wins as primary Bag/Job Card thumbnail; if video-only, auto-captured JPEG thumbnail is used
+    const primaryPhotoId =
+      customMediaIds[0] || customVideoThumbId || customVideoId!;
+    const combinedMediaIds: string[] = [];
+    if (customMediaIds.length > 0) {
+      combinedMediaIds.push(...customMediaIds);
+    } else if (customVideoThumbId) {
+      combinedMediaIds.push(customVideoThumbId);
+    }
+    if (customVideoId) {
+      combinedMediaIds.push(customVideoId);
+    }
     const newId = `ci_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setCart((prev) => [
       ...prev,
@@ -619,7 +719,7 @@ export default function CustomerAppPage() {
         designId: null,
         code: "CUSTOM",
         name: title,
-        thumbnailUrl: `/api/app-attachments/${customMediaIds[0]}`,
+        thumbnailUrl: `/api/app-attachments/${primaryPhotoId}`,
         quantity: Math.max(1, customQty),
         size: customSize.trim(),
         purityId,
@@ -628,7 +728,7 @@ export default function CustomerAppPage() {
         textInstructions: customInstructions.trim(),
         requestedItemDate: "",
         voiceAttachmentId: customVoiceId,
-        referenceMediaIds: customMediaIds,
+        referenceMediaIds: combinedMediaIds,
       },
     ]);
     resetCustomDraft();
@@ -1421,6 +1521,53 @@ export default function CustomerAppPage() {
                       ))}
                     </div>
                   )}
+
+                  {/* Optional Short Design Video (Max 15 MB, direct-to-Blob) */}
+                  <div className="pt-1 space-y-2">
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Short Reference Video <span className="text-stone-400 font-normal">(Optional • Max 15 MB)</span>
+                    </label>
+                    {!customVideoId ? (
+                      <label className="flex items-center justify-center gap-2 px-4 py-3 border border-dashed border-stone-300 hover:border-[#0F3D2E] rounded-xl bg-white hover:bg-emerald-50/30 transition-colors cursor-pointer text-xs font-semibold text-stone-700">
+                        <Upload className={`w-4 h-4 text-[#0F3D2E] ${uploadingCustomVideo ? "animate-pulse" : ""}`} />
+                        <span>
+                          {uploadingCustomVideo
+                            ? "Uploading video..."
+                            : "+ Add Short Video (MP4 / MOV • 15–20 sec)"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/quicktime,video/webm,video/*"
+                          className="hidden"
+                          disabled={uploadingCustomVideo}
+                          onChange={(e) => {
+                            void uploadCustomDraftVideo(e.target.files?.[0] || null);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    ) : (
+                      <div className="relative rounded-xl overflow-hidden border border-emerald-300 bg-black">
+                        <video
+                          src={`/api/app-attachments/${customVideoId}`}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full max-h-48 object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomVideoId(null);
+                            setCustomVideoThumbId(null);
+                          }}
+                          className="absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold bg-black/80 hover:bg-red-600 text-white rounded-md cursor-pointer"
+                        >
+                          Remove Video
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Right Column: Clean Short Specifications */}

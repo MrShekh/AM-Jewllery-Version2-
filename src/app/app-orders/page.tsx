@@ -37,6 +37,7 @@ interface RequestItemRow {
   textInstructions: string | null;
   voiceAttachmentId: string | null;
   referenceMediaIds: string[];
+  videoAttachmentIds?: string[];
   designSnapshot: {
     code?: string;
     name?: string;
@@ -137,11 +138,15 @@ function getTodayYmd(): string {
 }
 
 function getItemPhotoUrls(it: RequestItemRow): string[] {
+  const videoSet = new Set(it.videoAttachmentIds || []);
   const urls: string[] = [];
   if (it.designSnapshot?.thumbnailUrl) {
-    urls.push(it.designSnapshot.thumbnailUrl);
+    const thumb = it.designSnapshot.thumbnailUrl;
+    const isVideoThumb = Array.from(videoSet).some((vid) => thumb.endsWith(`/${vid}`));
+    if (!isVideoThumb) urls.push(thumb);
   }
   for (const mid of it.referenceMediaIds || []) {
+    if (videoSet.has(mid)) continue;
     const u = `/api/app-attachments/${mid}`;
     if (!urls.includes(u)) urls.push(u);
   }
@@ -163,6 +168,7 @@ export default function AppOrdersManagerPage() {
   const [customerDirSearch, setCustomerDirSearch] = useState("");
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
 
   // Request review state
   const [confirmDateByReq, setConfirmDateByReq] = useState<Record<string, string>>({});
@@ -933,6 +939,26 @@ export default function AppOrdersManagerPage() {
                                   src={`/api/app-attachments/${it.voiceAttachmentId}`}
                                   className="h-8 max-w-sm mt-1"
                                 />
+                              )}
+                              {it.videoAttachmentIds && it.videoAttachmentIds.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  {it.videoAttachmentIds.map((vid, vIdx) => (
+                                    <button
+                                      key={vid}
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewVideoUrl(`/api/app-attachments/${vid}`)
+                                      }
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F3D2E] hover:bg-[#0B2E22] text-white text-xs font-semibold cursor-pointer shadow-2xs"
+                                    >
+                                      <span>▶</span>
+                                      <span>
+                                        Watch Customer Video
+                                        {it.videoAttachmentIds!.length > 1 ? ` #${vIdx + 1}` : ""}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
                               )}
                             </div>
                           </div>
@@ -2104,6 +2130,34 @@ export default function AppOrdersManagerPage() {
             alt="Preview"
             className="max-w-full max-h-[85vh] rounded-xl bg-white p-2"
           />
+        </div>
+      )}
+
+      {/* Video Preview Lightbox */}
+      {previewVideoUrl && (
+        <div
+          onClick={() => setPreviewVideoUrl(null)}
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-2xl w-full bg-black rounded-xl overflow-hidden shadow-2xl border border-stone-700"
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewVideoUrl(null)}
+              className="absolute top-3 right-3 z-10 px-2.5 py-1 bg-black/80 hover:bg-red-600 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              Close ✕
+            </button>
+            <video
+              src={previewVideoUrl}
+              controls
+              autoPlay
+              playsInline
+              className="w-full max-h-[82vh] object-contain"
+            />
+          </div>
         </div>
       )}
     </AppShell>

@@ -1361,6 +1361,7 @@ enum CadTaskStatus {
 enum AppAttachmentKind {
   IMAGE
   VOICE_NOTE
+  VIDEO
 }
 
 model CatalogueCategory {
